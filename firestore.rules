@@ -279,7 +279,7 @@ service cloud.firestore {
     // --- Collection Rules ---
     match /users/{uid} {
       allow get: if isValidId(uid) && isOwner(uid);
-      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow list: if isValidId(uid) && isOwner(uid);
       allow create: if isValidId(uid)
         && isOwner(uid)
         && isValidUserProfile(incoming(), uid)
@@ -301,7 +301,7 @@ service cloud.firestore {
 
       match /frontCursors/{frontId} {
         allow get: if isValidId(uid) && isValidId(frontId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(frontId)
           && isOwner(uid)
           && isValidFrontCursor(incoming(), uid, frontId)
@@ -323,7 +323,7 @@ service cloud.firestore {
 
       match /topicStates/{topicId} {
         allow get: if isValidId(uid) && isValidTopicId(topicId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
           && isValidTopicState(incoming(), uid, topicId)
@@ -346,7 +346,7 @@ service cloud.firestore {
 
       match /reviewQueue/{topicId} {
         allow get: if isValidId(uid) && isValidTopicId(topicId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
           && isValidReviewSchedule(incoming(), uid, topicId)
@@ -367,7 +367,7 @@ service cloud.firestore {
 
       match /diaryEvents/{eventId} {
         allow get: if isValidId(uid) && isValidId(eventId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(eventId)
           && isOwner(uid)
           && isValidDiaryEvent(incoming(), uid, eventId)
@@ -377,7 +377,7 @@ service cloud.firestore {
 
       match /errorNotebook/{entryId} {
         allow get: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(entryId)
           && isOwner(uid)
           && isValidErrorEntry(incoming(), uid, entryId)
@@ -396,7 +396,7 @@ service cloud.firestore {
 
       match /doubts/{doubtId} {
         allow get: if isValidId(uid) && isValidId(doubtId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(doubtId)
           && isOwner(uid)
           && isValidDoubt(incoming(), uid, doubtId)
@@ -415,7 +415,7 @@ service cloud.firestore {
 
       match /essays/{essayId} {
         allow get: if isValidId(uid) && isValidId(essayId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(essayId)
           && isOwner(uid)
           && isValidEssay(incoming(), uid, essayId)
@@ -425,7 +425,7 @@ service cloud.firestore {
 
       match /handbooks/{handbookId} {
         allow get: if isValidId(uid) && isValidId(handbookId) && isOwner(uid);
-        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow list: if isValidId(uid) && isOwner(uid);
         allow create: if isValidId(uid) && isValidId(handbookId)
           && isOwner(uid)
           && isValidHandbook(incoming(), uid, handbookId)
