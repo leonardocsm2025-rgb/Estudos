@@ -1,0 +1,67 @@
+{
+  "edition": "TRT3-TJAA-2022-RET",
+  "generatedAt": "2026-12-14T14:08:45.214Z",
+  "sources": [
+    {
+      "code": "SPEC",
+      "fileName": "ESTUDOS_TRT_4_0_GOOGLE_AI_STUDIO_687438ac.md",
+      "role": "Especificação ativa (substitui 00, 01, 05, 07)",
+      "status": "carregado"
+    },
+    {
+      "code": "02",
+      "fileName": "02_EDITAL_VERTICALIZADO_E_LACUNAS_894d4b67.md",
+      "role": "Edital verticalizado, lacunas e 452 pontos",
+      "status": "carregado"
+    },
+    {
+      "code": "03",
+      "fileName": "03_CATALOGO_DE_MATERIAIS_E_LOCALIZADORES_1a838a19.md",
+      "role": "Catálogo de materiais, guias e 473 videoaulas",
+      "status": "carregado"
+    },
+    {
+      "code": "04",
+      "fileName": "04_INCIDENCIA_E_INDICE_DE_QUESTOES_f7a85bfb.md",
+      "role": "Incidência, Caderno 101 e 2.615 questões",
+      "status": "carregado"
+    }
+  ],
+  "totals": {
+    "canonicalGroups": 123,
+    "sharedGroupViews": 3,
+    "uniqueTopicIds": 452,
+    "frontViewRows": 487,
+    "sharedLinks": 35,
+    "auxiliaryCodes": 8,
+    "materials": 90,
+    "weeklyGuides": 12,
+    "videos": 473,
+    "caderno101": 60,
+    "lbiItems": 57,
+    "uniqueQuestionIds": 2615,
+    "totalQuestionRecords": 2635,
+    "countsByFront": {
+      "lingua_portuguesa": 23,
+      "nocoes_informatica": 70,
+      "direito_constitucional": 34,
+      "direito_administrativo": 83,
+      "legislacao": 84,
+      "direito_trabalho": 83,
+      "direito_processual_trabalho": 99,
+      "redacao": 11
+    }
+  },
+  "checks": {
+    "canonicalGroups": true,
+    "uniqueTopicIds": true,
+    "frontViewRows": true,
+    "sharedLinks": true,
+    "videos": true,
+    "materials": true,
+    "caderno101": true,
+    "lbiItems": true,
+    "uniqueQuestionIds": true,
+    "totalQuestionRecords": true
+  }
+}

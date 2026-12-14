@@ -1,0 +1,6 @@
+{
+  "name": "Estudos TRT 4.0",
+  "description": "Mentoria pessoal de estudos em piloto automático para Técnico Judiciário – Área Administrativa do TRT da 3ª Região (MG), com leitura de PDFs no Google Drive, revisão guiada e diário persistente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

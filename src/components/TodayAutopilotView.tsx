@@ -1,0 +1,410 @@
+import React, { useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  FolderSync,
+  History,
+  Play,
+  ShieldCheck,
+} from 'lucide-react';
+import { FRONT_METADATA } from '../data/canonicalRules';
+import { computeConsolidatedMetrics, getNextEligibleFront } from '../engine/autopilot';
+import { formatDateBr, getGuidedReviewQueue } from '../engine/spacedRepetition';
+import type { FrontId, UserStudyState } from '../types/study';
+import type { AppSection } from './TopBar';
+
+interface TodayAutopilotViewProps {
+  state: UserStudyState;
+  hasDriveToken: boolean;
+  driveConnectedCount: number;
+  geminiConfigured: boolean;
+  onStartCommand: (command: string, overrideFrontId?: FrontId) => void;
+  onNavigate: (section: AppSection) => void;
+  onAuthorizeDrive: () => void;
+}
+
+export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
+  state,
+  hasDriveToken,
+  driveConnectedCount,
+  geminiConfigured,
+  onStartCommand,
+  onNavigate,
+  onAuthorizeDrive,
+}) => {
+  const [commandInput, setCommandInput] = useState('Continuar. Tenho 45 minutos');
+  const metrics = computeConsolidatedMetrics(state);
+  const reviewQueue = getGuidedReviewQueue(state);
+  const nextFront = getNextEligibleFront(state);
+  const nextFrontMeta = FRONT_METADATA[nextFront];
+  const nextCursor = state.frontCursors[nextFront];
+  const hasAnyPartial = state.activeFronts.some((f) => {
+    const c = state.frontCursors[f];
+    return Boolean(c && (c.resumeOriginPage !== null || c.resumeNote));
+  });
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    onStartCommand(commandInput.trim() || 'Continuar. Tenho 45 minutos');
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {/* Hero Autopilot Prompt */}
+      <section className="bg-white border border-[#E5E7EB] rounded-lg p-6 sm:p-8 shadow-sm space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
+          <span>
+            {state.mode === 'demo'
+              ? 'Modo Demo Isolado · Nenhum dado grava na conta Google real'
+              : 'Plano ativo · Edital TRT-MG 01/2022 + retificação Informática'}
+          </span>
+          <span className="font-mono tabular-nums">
+            Meta semanal: {state.weeklyHoursTarget}h · {state.activeFronts.length} frentes ativas
+          </span>
+        </div>
+
+        <div className="space-y-2">
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#111827] tracking-tight">
+            {hasAnyPartial
+              ? 'Retomar sessão em andamento ou iniciar novo bloco'
+              : 'Entrar e estudar na ordem certa'}
+          </h1>
+          <p className="text-sm sm:text-base text-[#4B5563] max-w-[68ch] leading-relaxed">
+            Diga quanto tempo tem ou informe um alvo. O sistema combina revisões devidas, cota mínima de questões e o próximo trecho validado por pré-requisitos.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            value={commandInput}
+            onChange={(e) => setCommandInput(e.target.value)}
+            placeholder="Ex.: Continuar. Tenho 45 minutos · ou · Quero ir direto à p. 43 de G28"
+            className="flex-1 px-4 py-3 rounded border border-[#D1D5DB] bg-[#FAF9F6] text-sm text-[#111827] focus:outline-none focus:border-[#1E3A8A]"
+          />
+          <button
+            type="submit"
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] transition-colors shrink-0"
+          >
+            <Play className="w-4 h-4" />
+            Executar comando
+          </button>
+        </form>
+
+        {/* Quick Time Chips (functional interactive buttons, not decorative pills) */}
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-[#6B7280] mr-1">Atalhos rápidos:</span>
+          {[
+            { label: 'Continuar (45 min)', cmd: 'Continuar. Tenho 45 minutos' },
+            { label: 'Sessão curta (25 min)', cmd: 'Continuar. Tenho 25 minutos' },
+            { label: 'Bloco rápido (10 min)', cmd: 'Continuar. Tenho 10 minutos' },
+            { label: 'Testar bloqueio G28 p. 43', cmd: 'Quero ir direto à p. 43 de G28' },
+          ].map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              onClick={() => {
+                setCommandInput(preset.cmd);
+                onStartCommand(preset.cmd);
+              }}
+              className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] transition-colors"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Consolidated Zero-Contamination KPI Strip */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-5">
+          <div className="text-xs text-[#6B7280]">Pontos do edital concluídos</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-[#111827]">
+            {metrics.studiedTopicsCount}{' '}
+            <span className="text-sm font-normal text-[#6B7280]">
+              / {metrics.totalUniqueTopics}
+            </span>
+          </div>
+          <div className="mt-1 text-xs text-[#4B5563] font-mono tabular-nums">
+            Retidos (D+7+): {metrics.retainedTopicsCount}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-5">
+          <div className="text-xs text-[#6B7280]">Sessões e tempo líquido</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-[#111827]">
+            {metrics.totalSessionsCount}{' '}
+            <span className="text-sm font-normal text-[#6B7280]">sessões</span>
+          </div>
+          <div className="mt-1 text-xs text-[#4B5563] font-mono tabular-nums">
+            {metrics.totalNetMinutes} min acumulados
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-5">
+          <div className="text-xs text-[#6B7280]">Revisões devidas agora</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-[#111827]">
+            {metrics.dueReviewsCount}
+          </div>
+          <div className="mt-1 text-xs text-[#4B5563] font-mono tabular-nums">
+            Atrasadas: {metrics.overdueReviewsCount} · Próximas: {reviewQueue.proximas.length}
+          </div>
+        </div>
+
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-5">
+          <div className="text-xs text-[#6B7280]">Questões e acertos</div>
+          <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-[#111827]">
+            {metrics.totalQuestionsAttempted}{' '}
+            <span className="text-sm font-normal text-[#6B7280]">
+              ({metrics.accuracyPercent}%)
+            </span>
+          </div>
+          <div className="mt-1 text-xs text-[#4B5563] font-mono tabular-nums">
+            Caderno de erros: {state.errorNotebook.filter((e) => !e.resolved).length} em aberto
+          </div>
+        </div>
+      </section>
+
+      {/* Main 2-Column Editorial Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left 2 Cols: Next Step & Active Front Cursors */}
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-serif text-xl font-semibold text-[#111827]">
+                Próxima frente indicada no ciclo
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('edital')}
+                className="text-xs font-medium text-[#1E3A8A] hover:underline"
+              >
+                Ajustar frentes (1–8)
+              </button>
+            </div>
+
+            <div className="p-4 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-[#111827]">
+                  {nextFrontMeta.label}
+                </span>
+                <span className="text-xs font-mono text-[#1E3A8A]">
+                  Ponto atual: {nextCursor.currentTopicId}
+                </span>
+              </div>
+              <p className="text-xs text-[#4B5563] leading-relaxed">
+                {nextCursor.resumeNote
+                  ? `Parada parcial salva: ${nextCursor.resumeNote}`
+                  : nextFrontMeta.entrySummary}
+              </p>
+              <p className="text-xs text-[#6B7280] font-mono">
+                Fonte: {nextFrontMeta.entrySourceDetail}
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onStartCommand('Continuar. Tenho 45 minutos', nextFront)
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554]"
+                >
+                  <span>
+                    {nextCursor.resumeNote ? 'Retomar de onde parei' : 'Abrir esta frente agora'}
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Active Front Cursors Table */}
+            <div className="space-y-2 pt-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+                Frentes ativas no seu ciclo
+              </h3>
+              <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded">
+                {state.activeFronts.map((fid) => {
+                  const meta = FRONT_METADATA[fid];
+                  const cursor = state.frontCursors[fid];
+                  const fMetrics = metrics.byFront[fid];
+                  return (
+                    <div
+                      key={fid}
+                      className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white"
+                    >
+                      <div className="space-y-0.5">
+                        <div className="text-sm font-medium text-[#111827]">
+                          {meta.label}
+                          {cursor.paused && (
+                            <span className="ml-2 text-xs text-[#B45309] font-normal">
+                              (Pausada)
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#6B7280] font-mono tabular-nums">
+                          Cursor: {cursor.currentTopicId} · Formato: {cursor.preferredFormat.toUpperCase()} · Estudados: {fMetrics.studiedCount}/{fMetrics.totalRows}
+                          {cursor.resumeNote ? ` · Parcial: ${cursor.resumeNote}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartCommand('Continuar. Tenho 45 minutos', fid)
+                        }
+                        className="px-3 py-1.5 rounded border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] self-start sm:self-auto shrink-0"
+                      >
+                        Estudar esta frente
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Col: Radar + Drive Status + Preserved Historical Card */}
+        <div className="space-y-6">
+          {/* Zero Blind Spots Radar */}
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 space-y-4">
+            <h2 className="font-serif text-lg font-semibold text-[#111827]">
+              Radar sem pontos cegos
+            </h2>
+            <ul className="space-y-2.5 text-xs">
+              <li className="flex items-start gap-2">
+                {metrics.radar.revisoesEmDia ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+                ) : (
+                  <Clock className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-medium text-[#111827]">
+                    {metrics.radar.revisoesEmDia
+                      ? 'Revisões em dia'
+                      : `${metrics.overdueReviewsCount} revisão(ões) em atraso`}
+                  </div>
+                  <div className="text-[#6B7280]">
+                    Escala: Mesma noite → D+2 → D+7 → D+21 → D+45 → D+90
+                  </div>
+                </div>
+              </li>
+
+              <li className="flex items-start gap-2">
+                {metrics.radar.cotaQuestoesOk ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <div className="font-medium text-[#111827]">
+                    {metrics.radar.cotaQuestoesOk
+                      ? 'Cota mínima de questões em ordem'
+                      : 'Há ponto estudado aguardando cota de questões'}
+                  </div>
+                  <div className="text-[#6B7280]">
+                    Mínimo de 3 a 5 questões sem gabarito antes de considerar retido.
+                  </div>
+                </div>
+              </li>
+
+              <li className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-[#111827]">
+                    Pré-requisitos e ordem pedagógica ativos
+                  </div>
+                  <div className="text-[#6B7280]">
+                    Bloqueia saltos avançados (ex.: G28 p. 43, Crase, Execução) sem base.
+                  </div>
+                </div>
+              </li>
+
+              <li className="flex items-start gap-2">
+                <FolderSync className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-[#111827]">
+                    PDFs no Google Drive: {driveConnectedCount}/13 mapeados
+                  </div>
+                  <div className="text-[#6B7280]">
+                    {hasDriveToken
+                      ? 'Leitura sob demanda habilitada na pasta Arquivos.'
+                      : 'Autorize com sua conta Google para ler os volumes 06 e 08–19.'}
+                  </div>
+                  {!hasDriveToken && (
+                    <button
+                      type="button"
+                      onClick={onAuthorizeDrive}
+                      className="mt-1.5 text-[#1E3A8A] font-medium hover:underline"
+                    >
+                      Conectar Google Drive agora
+                    </button>
+                  )}
+                </div>
+              </li>
+            </ul>
+
+            {!geminiConfigured && (
+              <div className="p-3 rounded bg-[#F1F5F9] text-xs text-[#4B5563]">
+                Tutoria IA aguardando configuração de segredo no servidor; o planejador, pré-requisitos, questões e revisões funcionam normalmente.
+              </div>
+            )}
+          </div>
+
+          {/* Separated Preserved Historical Record (never mixed into active mastery) */}
+          <div className="bg-[#F1F5F9] border border-[#E5E7EB] rounded-lg p-5 space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#111827]">
+              <History className="w-4 h-4 text-[#4B5563]" />
+              <span>Registro histórico anterior (apenas referência)</span>
+            </div>
+            <div className="space-y-2.5">
+              {state.historicalNotes.map((h) => (
+                <div key={h.id} className="text-xs text-[#4B5563] leading-relaxed">
+                  <div className="font-medium text-[#111827]">
+                    {h.id} · {h.label}
+                  </div>
+                  <p className="mt-0.5">{h.detail}</p>
+                </div>
+              ))}
+            </div>
+            <div className="text-[11px] text-[#6B7280] pt-1 border-t border-[#E5E7EB]">
+              Excluído integralmente de desbloqueios, acertos e revisões. Útil apenas como memória documental.
+            </div>
+          </div>
+
+          {/* Recent Diary Activity Preview */}
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-serif text-lg font-semibold text-[#111827]">
+                Últimos registros
+              </h2>
+              <button
+                type="button"
+                onClick={() => onNavigate('diario')}
+                className="text-xs text-[#1E3A8A] hover:underline"
+              >
+                Ver diário completo
+              </button>
+            </div>
+            {state.diaryEvents.length === 0 ? (
+              <p className="text-xs text-[#6B7280]">
+                Nenhuma sessão registrada ainda. Você está iniciando do zero absoluto.
+              </p>
+            ) : (
+              <ul className="space-y-2 text-xs">
+                {state.diaryEvents.slice(0, 4).map((ev) => (
+                  <li key={ev.idempotencyKey} className="border-b border-[#F1F5F9] pb-2 last:border-0">
+                    <div className="font-medium text-[#111827]">{ev.summary}</div>
+                    <div className="text-[#6B7280] font-mono tabular-nums mt-0.5">
+                      {formatDateBr(ev.occurredAt)} · {ev.netMinutes ?? 0} min · {ev.partial ? 'Parcial' : 'Concluído'}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

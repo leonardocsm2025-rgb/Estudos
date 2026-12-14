@@ -1,0 +1,576 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Estado consolidado e preferências do ciclo de estudos do candidato autenticado.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "schemaVersion": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "stateRevision": {
+          "type": "integer"
+        },
+        "lastEventId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "weeklyHoursTarget": {
+          "type": "number"
+        },
+        "activeFronts": {
+          "type": "array"
+        },
+        "cycleOrder": {
+          "type": "array"
+        },
+        "cycleTurnIndex": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "schemaVersion",
+        "stateRevision",
+        "onboardingCompleted",
+        "weeklyHoursTarget",
+        "activeFronts",
+        "cycleOrder",
+        "cycleTurnIndex",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FrontCursorDoc": {
+      "title": "FrontCursorDoc",
+      "description": "Cursor independente e marcador de retomada de uma disciplina.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "frontId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "groupIndex": {
+          "type": "integer"
+        },
+        "topicIndexInGroup": {
+          "type": "integer"
+        },
+        "currentTopicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "preferredFormat": {
+          "type": "string",
+          "enum": ["pdf", "video", "misto"]
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "lastMaterialCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "resumeOriginPage": {
+          "type": "integer"
+        },
+        "resumePhysicalPage": {
+          "type": "integer"
+        },
+        "resumeVideoCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "resumeVideoMinute": {
+          "type": "integer"
+        },
+        "resumeNote": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "frontId",
+        "groupIndex",
+        "topicIndexInGroup",
+        "currentTopicId",
+        "preferredFormat",
+        "paused",
+        "updatedAt"
+      ]
+    },
+    "TopicProgressDoc": {
+      "title": "TopicProgressDoc",
+      "description": "Progresso deduplicado de teoria, prática e retenção por ID canônico Mxxx.yy.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "theoryStudied": {
+          "type": "boolean"
+        },
+        "practiceCount": {
+          "type": "integer"
+        },
+        "correctCount": {
+          "type": "integer"
+        },
+        "insecureCount": {
+          "type": "integer"
+        },
+        "errorCount": {
+          "type": "integer"
+        },
+        "retentionEvidences": {
+          "type": "integer"
+        },
+        "retained": {
+          "type": "boolean"
+        },
+        "netMinutes": {
+          "type": "integer"
+        },
+        "sourcePending": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "topicId",
+        "theoryStudied",
+        "practiceCount",
+        "correctCount",
+        "insecureCount",
+        "errorCount",
+        "retentionEvidences",
+        "retained",
+        "netMinutes",
+        "updatedAt"
+      ]
+    },
+    "ReviewScheduleDoc": {
+      "title": "ReviewScheduleDoc",
+      "description": "Agendamento de revisão espaçada e histórico por tópico estudado.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "stage": {
+          "type": "string",
+          "enum": ["mesma_noite", "d2", "d7", "d21", "d45", "d90"]
+        },
+        "dueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "originalDueDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "learnedAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "intervalDays": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendente", "atrasada", "concluida"]
+        },
+        "history": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "topicId",
+        "stage",
+        "dueDate",
+        "originalDueDate",
+        "learnedAt",
+        "intervalDays",
+        "status",
+        "history",
+        "updatedAt"
+      ]
+    },
+    "DiaryEventDoc": {
+      "title": "DiaryEventDoc",
+      "description": "Registro imutável de evento no diário com chave de idempotência.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "schemaVersion": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "occurredAt": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "origin": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "topicIds": {
+          "type": "array"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "idempotencyKey",
+        "type",
+        "schemaVersion",
+        "occurredAt",
+        "origin",
+        "topicIds",
+        "summary",
+        "createdAt"
+      ]
+    },
+    "ErrorNotebookDoc": {
+      "title": "ErrorNotebookDoc",
+      "description": "Entrada do caderno de erros do candidato.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "questionId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "cause": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "decisiveRule": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "nextReviewDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "topicId",
+        "questionId",
+        "cause",
+        "summary",
+        "resolved",
+        "nextReviewDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DoubtDoc": {
+      "title": "DoubtDoc",
+      "description": "Dúvida registrada no contexto da sessão ou revisão.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "frontId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "aiExplanation": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "topicId",
+        "frontId",
+        "question",
+        "resolved",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EssayDoc": {
+      "title": "EssayDoc",
+      "description": "Redação dissertativo-argumentativa, critérios e histórico de reescrita.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "promptTitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "userTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "bodyText": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "lineCount": {
+          "type": "integer"
+        },
+        "totalScore": {
+          "type": "number"
+        },
+        "feedback": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "topicId",
+        "promptTitle",
+        "userTitle",
+        "bodyText",
+        "lineCount",
+        "totalScore",
+        "createdAt"
+      ]
+    },
+    "HandbookDoc": {
+      "title": "HandbookDoc",
+      "description": "Apostila gerada sob pedido pelo método 06 e incorporada ao catálogo pessoal.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "markdownContent": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "topicId",
+        "title",
+        "markdownContent",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil raiz, configurações de ciclo e revisão monotônica do estado do candidato."
+    },
+    "/users/{uid}/frontCursors/{frontId}": {
+      "schema": { "$ref": "#/entities/FrontCursorDoc" },
+      "description": "Cursor independente e marcador parcial por frente de estudo."
+    },
+    "/users/{uid}/topicStates/{topicId}": {
+      "schema": { "$ref": "#/entities/TopicProgressDoc" },
+      "description": "Progresso deduplicado por ID canônico Mxxx.yy."
+    },
+    "/users/{uid}/reviewQueue/{topicId}": {
+      "schema": { "$ref": "#/entities/ReviewScheduleDoc" },
+      "description": "Fila de revisões espaçadas com datas reais e histórico."
+    },
+    "/users/{uid}/diaryEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/DiaryEventDoc" },
+      "description": "Log auditável e idempotente de todas as atividades registradas."
+    },
+    "/users/{uid}/errorNotebook/{entryId}": {
+      "schema": { "$ref": "#/entities/ErrorNotebookDoc" },
+      "description": "Caderno de erros e causas por questão e subconteúdo."
+    },
+    "/users/{uid}/doubts/{doubtId}": {
+      "schema": { "$ref": "#/entities/DoubtDoc" },
+      "description": "Dúvidas registradas e explicações ancoradas em fonte."
+    },
+    "/users/{uid}/essays/{essayId}": {
+      "schema": { "$ref": "#/entities/EssayDoc" },
+      "description": "Redações dissertativo-argumentativas e histórico de reescritas."
+    },
+    "/users/{uid}/handbooks/{handbookId}": {
+      "schema": { "$ref": "#/entities/HandbookDoc" },
+      "description": "Apostilas geradas sob pedido e salvas no catálogo pessoal."
+    }
+  }
+}

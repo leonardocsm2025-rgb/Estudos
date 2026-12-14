@@ -1,0 +1,455 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTopicId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 32 && id.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        || existsAfter(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'schemaVersion', 'stateRevision',
+          'onboardingCompleted', 'weeklyHoursTarget', 'activeFronts',
+          'cycleOrder', 'cycleTurnIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'schemaVersion', 'stateRevision',
+          'lastEventId', 'onboardingCompleted', 'weeklyHoursTarget',
+          'activeFronts', 'cycleOrder', 'cycleTurnIndex', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidString(data.email, 3, 200)
+        && (!('displayName' in data) || isValidString(data.displayName, 0, 120))
+        && isValidString(data.schemaVersion, 1, 20)
+        && data.stateRevision is int && data.stateRevision >= 0
+        && (!('lastEventId' in data) || data.lastEventId == null || isValidId(data.lastEventId))
+        && data.onboardingCompleted is bool
+        && data.weeklyHoursTarget is number && data.weeklyHoursTarget >= 1 && data.weeklyHoursTarget <= 80
+        && isBoundedStringList(data.activeFronts, 8)
+        && data.activeFronts.size() >= 1
+        && isBoundedStringList(data.cycleOrder, 8)
+        && data.cycleOrder.size() >= 1
+        && data.cycleTurnIndex is int && data.cycleTurnIndex >= 0;
+    }
+
+    function isValidFrontCursor(data, uid, frontId) {
+      return data.keys().hasAll([
+          'ownerId', 'frontId', 'groupIndex', 'topicIndexInGroup',
+          'currentTopicId', 'preferredFormat', 'paused', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'frontId', 'groupIndex', 'topicIndexInGroup',
+          'currentTopicId', 'preferredFormat', 'paused', 'lastMaterialCode',
+          'resumeOriginPage', 'resumePhysicalPage', 'resumeVideoCode',
+          'resumeVideoMinute', 'resumeNote', 'updatedAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.frontId == frontId
+        && data.groupIndex is int && data.groupIndex >= 0
+        && data.topicIndexInGroup is int && data.topicIndexInGroup >= 0
+        && isValidTopicId(data.currentTopicId)
+        && data.preferredFormat in ['pdf', 'video', 'misto']
+        && data.paused is bool
+        && (!('lastMaterialCode' in data) || data.lastMaterialCode == null || isValidString(data.lastMaterialCode, 1, 32))
+        && (!('resumeOriginPage' in data) || data.resumeOriginPage == null || data.resumeOriginPage is int)
+        && (!('resumePhysicalPage' in data) || data.resumePhysicalPage == null || data.resumePhysicalPage is int)
+        && (!('resumeVideoCode' in data) || data.resumeVideoCode == null || isValidString(data.resumeVideoCode, 1, 32))
+        && (!('resumeVideoMinute' in data) || data.resumeVideoMinute == null || data.resumeVideoMinute is int)
+        && (!('resumeNote' in data) || data.resumeNote == null || isValidString(data.resumeNote, 0, 500));
+    }
+
+    function isValidTopicState(data, uid, topicId) {
+      return data.keys().hasAll([
+          'ownerId', 'topicId', 'theoryStudied', 'practiceCount',
+          'correctCount', 'insecureCount', 'errorCount',
+          'retentionEvidences', 'retained', 'netMinutes', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'topicId', 'theoryStudied', 'theoryPartialPage',
+          'theoryPartialMinute', 'lastMaterialCode', 'lastOriginPage',
+          'lastPhysicalPage', 'practiceCount', 'correctCount',
+          'insecureCount', 'errorCount', 'retentionEvidences', 'retained',
+          'netMinutes', 'lastStudiedAt', 'sourcePending', 'updatedAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.topicId == topicId
+        && data.theoryStudied is bool
+        && data.practiceCount is int && data.practiceCount >= 0
+        && data.correctCount is int && data.correctCount >= 0
+        && data.insecureCount is int && data.insecureCount >= 0
+        && data.errorCount is int && data.errorCount >= 0
+        && data.retentionEvidences is int && data.retentionEvidences >= 0
+        && data.retained is bool
+        && data.netMinutes is int && data.netMinutes >= 0
+        && (!('theoryPartialPage' in data) || data.theoryPartialPage == null || data.theoryPartialPage is int)
+        && (!('theoryPartialMinute' in data) || data.theoryPartialMinute == null || data.theoryPartialMinute is int)
+        && (!('lastMaterialCode' in data) || data.lastMaterialCode == null || isValidString(data.lastMaterialCode, 1, 32))
+        && (!('lastOriginPage' in data) || data.lastOriginPage == null || data.lastOriginPage is int)
+        && (!('lastPhysicalPage' in data) || data.lastPhysicalPage == null || data.lastPhysicalPage is int)
+        && (!('lastStudiedAt' in data) || data.lastStudiedAt == null || isValidString(data.lastStudiedAt, 0, 40))
+        && (!('sourcePending' in data) || data.sourcePending is bool);
+    }
+
+    function isValidReviewSchedule(data, uid, topicId) {
+      return data.keys().hasAll([
+          'ownerId', 'topicId', 'stage', 'dueDate', 'originalDueDate',
+          'learnedAt', 'intervalDays', 'status', 'history', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'topicId', 'stage', 'dueDate', 'originalDueDate',
+          'learnedAt', 'lastReviewedAt', 'intervalDays', 'status',
+          'lastConfidence', 'history', 'updatedAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.topicId == topicId
+        && data.stage in ['mesma_noite', 'd2', 'd7', 'd21', 'd45', 'd90']
+        && isValidString(data.dueDate, 8, 20)
+        && isValidString(data.originalDueDate, 8, 20)
+        && isValidString(data.learnedAt, 8, 40)
+        && (!('lastReviewedAt' in data) || data.lastReviewedAt == null || isValidString(data.lastReviewedAt, 0, 40))
+        && data.intervalDays is int && data.intervalDays >= 0
+        && data.status in ['pendente', 'atrasada', 'concluida']
+        && (!('lastConfidence' in data) || data.lastConfidence == null || data.lastConfidence in ['seguro', 'inseguro', 'erro', 'consulta'])
+        && data.history is list && data.history.size() <= 30;
+    }
+
+    function isValidDiaryEvent(data, uid, eventId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'idempotencyKey', 'type', 'schemaVersion',
+          'occurredAt', 'origin', 'topicIds', 'summary', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'idempotencyKey', 'type', 'schemaVersion',
+          'occurredAt', 'recordedAt', 'origin', 'frontId', 'topicIds',
+          'materialCode', 'originPage', 'physicalPage', 'partial',
+          'resumeMarker', 'netMinutes', 'confidence', 'correctCount',
+          'totalAttempted', 'summary', 'createdAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == eventId
+        && data.idempotencyKey == eventId
+        && isValidString(data.type, 2, 32)
+        && isValidString(data.schemaVersion, 1, 20)
+        && isValidString(data.occurredAt, 8, 40)
+        && (!('recordedAt' in data) || isValidString(data.recordedAt, 8, 40))
+        && isValidString(data.origin, 2, 32)
+        && (!('frontId' in data) || data.frontId == null || isValidString(data.frontId, 2, 64))
+        && isBoundedStringList(data.topicIds, 20)
+        && (!('materialCode' in data) || data.materialCode == null || isValidString(data.materialCode, 1, 32))
+        && (!('originPage' in data) || data.originPage == null || data.originPage is int)
+        && (!('physicalPage' in data) || data.physicalPage == null || data.physicalPage is int)
+        && (!('partial' in data) || data.partial is bool)
+        && (!('resumeMarker' in data) || data.resumeMarker == null || isValidString(data.resumeMarker, 0, 500))
+        && (!('netMinutes' in data) || data.netMinutes == null || data.netMinutes is int)
+        && (!('confidence' in data) || data.confidence == null || data.confidence in ['seguro', 'inseguro', 'erro', 'consulta'])
+        && (!('correctCount' in data) || data.correctCount == null || data.correctCount is int)
+        && (!('totalAttempted' in data) || data.totalAttempted == null || data.totalAttempted is int)
+        && isValidString(data.summary, 1, 2000);
+    }
+
+    function isValidErrorEntry(data, uid, entryId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'topicId', 'questionId', 'cause',
+          'summary', 'resolved', 'nextReviewDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'topicId', 'questionId', 'sourceRef', 'cause',
+          'summary', 'decisiveRule', 'resolved', 'nextReviewDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == entryId
+        && isValidTopicId(data.topicId)
+        && isValidString(data.questionId, 1, 64)
+        && (!('sourceRef' in data) || isValidString(data.sourceRef, 0, 200))
+        && isValidString(data.cause, 2, 64)
+        && isValidString(data.summary, 1, 1500)
+        && (!('decisiveRule' in data) || isValidString(data.decisiveRule, 0, 1500))
+        && data.resolved is bool
+        && isValidString(data.nextReviewDate, 8, 20);
+    }
+
+    function isValidDoubt(data, uid, doubtId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'topicId', 'frontId', 'question',
+          'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'topicId', 'frontId', 'question',
+          'sourceRef', 'aiExplanation', 'resolved', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == doubtId
+        && isValidTopicId(data.topicId)
+        && isValidString(data.frontId, 2, 64)
+        && isValidString(data.question, 1, 2000)
+        && (!('sourceRef' in data) || isValidString(data.sourceRef, 0, 200))
+        && (!('aiExplanation' in data) || isValidString(data.aiExplanation, 0, 6000))
+        && data.resolved is bool;
+    }
+
+    function isValidEssay(data, uid, essayId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'topicId', 'promptTitle', 'userTitle',
+          'bodyText', 'lineCount', 'totalScore', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'topicId', 'promptTitle', 'userTitle',
+          'bodyText', 'lineCount', 'durationMinutes', 'version',
+          'parentEssayId', 'scores', 'totalScore', 'feedback',
+          'rewriteFocus', 'isEstimatedByApp', 'createdAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == essayId
+        && isValidTopicId(data.topicId)
+        && isValidString(data.promptTitle, 1, 300)
+        && isValidString(data.userTitle, 1, 200)
+        && isValidString(data.bodyText, 10, 12000)
+        && data.lineCount is int && data.lineCount >= 1 && data.lineCount <= 60
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 50
+        && (!('durationMinutes' in data) || data.durationMinutes is int)
+        && (!('version' in data) || data.version is int)
+        && (!('parentEssayId' in data) || data.parentEssayId == null || isValidId(data.parentEssayId))
+        && (!('scores' in data) || data.scores is map)
+        && (!('feedback' in data) || isValidString(data.feedback, 0, 6000))
+        && (!('rewriteFocus' in data) || isValidString(data.rewriteFocus, 0, 1000))
+        && (!('isEstimatedByApp' in data) || data.isEstimatedByApp is bool);
+    }
+
+    function isValidHandbook(data, uid, handbookId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'topicId', 'title', 'markdownContent', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'topicId', 'title', 'sourcesUsed',
+          'gapsFound', 'markdownContent', 'createdAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == handbookId
+        && isValidTopicId(data.topicId)
+        && isValidString(data.title, 1, 300)
+        && (!('sourcesUsed' in data) || isBoundedStringList(data.sourcesUsed, 20))
+        && (!('gapsFound' in data) || isBoundedStringList(data.gapsFound, 20))
+        && isValidString(data.markdownContent, 10, 25000);
+    }
+
+    // --- Collection Rules ---
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if isSignedIn() && existing().uid == request.auth.uid;
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().stateRevision >= existing().stateRevision
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'weeklyHoursTarget', 'onboardingCompleted',
+          'activeFronts', 'cycleOrder', 'cycleTurnIndex',
+          'stateRevision', 'lastEventId', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /frontCursors/{frontId} {
+        allow get: if isValidId(uid) && isValidId(frontId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(frontId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidFrontCursor(incoming(), uid, frontId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(frontId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidFrontCursor(incoming(), uid, frontId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().frontId == existing().frontId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'groupIndex', 'topicIndexInGroup', 'currentTopicId',
+            'preferredFormat', 'paused', 'lastMaterialCode',
+            'resumeOriginPage', 'resumePhysicalPage', 'resumeVideoCode',
+            'resumeVideoMinute', 'resumeNote', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /topicStates/{topicId} {
+        allow get: if isValidId(uid) && isValidTopicId(topicId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidTopicId(topicId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidTopicState(incoming(), uid, topicId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidTopicId(topicId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidTopicState(incoming(), uid, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'theoryStudied', 'theoryPartialPage', 'theoryPartialMinute',
+            'lastMaterialCode', 'lastOriginPage', 'lastPhysicalPage',
+            'practiceCount', 'correctCount', 'insecureCount', 'errorCount',
+            'retentionEvidences', 'retained', 'netMinutes', 'lastStudiedAt',
+            'sourcePending', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /reviewQueue/{topicId} {
+        allow get: if isValidId(uid) && isValidTopicId(topicId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidTopicId(topicId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidReviewSchedule(incoming(), uid, topicId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidTopicId(topicId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidReviewSchedule(incoming(), uid, topicId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().topicId == existing().topicId
+          && incoming().learnedAt == existing().learnedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'stage', 'dueDate', 'originalDueDate', 'lastReviewedAt',
+            'intervalDays', 'status', 'lastConfidence', 'history', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      match /diaryEvents/{eventId} {
+        allow get: if isValidId(uid) && isValidId(eventId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(eventId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidDiaryEvent(incoming(), uid, eventId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /errorNotebook/{entryId} {
+        allow get: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(entryId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidErrorEntry(incoming(), uid, entryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(entryId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidErrorEntry(incoming(), uid, entryId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'nextReviewDate', 'summary', 'decisiveRule', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
+      }
+
+      match /doubts/{doubtId} {
+        allow get: if isValidId(uid) && isValidId(doubtId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(doubtId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidDoubt(incoming(), uid, doubtId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid) && isValidId(doubtId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidDoubt(incoming(), uid, doubtId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['aiExplanation', 'resolved', 'sourceRef', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(doubtId) && isOwner(uid);
+      }
+
+      match /essays/{essayId} {
+        allow get: if isValidId(uid) && isValidId(essayId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(essayId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidEssay(incoming(), uid, essayId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /handbooks/{handbookId} {
+        allow get: if isValidId(uid) && isValidId(handbookId) && isOwner(uid);
+        allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(uid) && isValidId(handbookId)
+          && isOwner(uid)
+          && parentUserExists(uid)
+          && isValidHandbook(incoming(), uid, handbookId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}
