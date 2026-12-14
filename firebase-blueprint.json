@@ -46,6 +46,12 @@
         "cycleTurnIndex": {
           "type": "integer"
         },
+        "totalSessionsCount": {
+          "type": "integer"
+        },
+        "totalNetMinutes": {
+          "type": "integer"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

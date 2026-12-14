@@ -1,6 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 const MODEL = 'gemini-4-hydrogen';
+const LITE_MODEL = 'gemini-3.5-flash-lite';
 
 export class GeminiConfigError extends Error {
   statusCode: number;
@@ -38,7 +39,15 @@ async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
         ? Number((err as { status?: number }).status)
         : 0;
     const msg = err instanceof Error ? err.message : String(err);
-    if (status === 503 || status === 429 || /UNAVAILABLE|503/i.test(msg)) {
+
+    if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(msg)) {
+      throw new GeminiConfigError(
+        'Limite de requisições ou cota diária da IA Gemini atingido no momento. Aguarde alguns minutos ou a renovação da cota antes de pedir outra geração.',
+        429,
+      );
+    }
+
+    if (status === 503 || /UNAVAILABLE|\b503\b/i.test(msg)) {
       await new Promise((r) => setTimeout(r, 800));
       return await fn();
     }
@@ -72,15 +81,14 @@ export async function parseStudyCommand(input: {
     'Você é o interpretador de comandos de sessão de um sistema de estudos para Técnico Judiciário – Área Administrativa do TRT da 3ª Região.',
     `Frentes ativas disponíveis: ${input.activeFronts.join(', ')}.`,
     `Comando do estudante: "${input.command}".`,
-    'Extraia os minutos desejados (padrão 45 se não especificado, mínimo 5, máximo 240), eventual frente solicitada (um dos IDs exatos ou vazio), eventual alvo específico (ex: "G28 p.43", "crase", "execução", "M072.02" ou vazio) e a intenção ("continuar", "retomar_parcial", "focar_alvo", "revisar", "praticar").',
+    'Extraia os minutos desejados (padrão 55 se não especificado, mínimo 5, máximo 240), eventual frente solicitada (um dos IDs exatos ou vazio), eventual alvo específico (ex: "G28 p.43", "crase", "execução", "M072.02" ou vazio) e a intenção ("continuar", "retomar_parcial", "focar_alvo", "revisar", "praticar").',
   ].join('\n');
 
   const response = await withRetry(() =>
     ai.models.generateContent({
-      model: MODEL,
+      model: LITE_MODEL,
       contents: prompt,
       config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

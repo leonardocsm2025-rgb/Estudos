@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
+import type { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore';
 import { DiaryAndBackupView } from './components/DiaryAndBackupView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GuidedReviewView } from './components/GuidedReviewView';
@@ -15,6 +16,7 @@ import { FRONT_METADATA } from './data/canonicalRules';
 import {
   buildCycleForActiveFronts,
   buildGuidedSessionPlan,
+  isCommandAmbiguousForAi,
   parseCommandDeterministic,
 } from './engine/autopilot';
 import {
@@ -42,6 +44,10 @@ import {
 import {
   authorizeDriveOnly,
   getInMemoryDriveToken,
+  loadDoubtsCollection,
+  loadEssaysCollection,
+  loadHandbooksCollection,
+  loadMoreDiaryEventsPage,
   loadUserStudyState,
   saveDiaryEventTransaction,
   saveDoubtDoc,
@@ -53,6 +59,9 @@ import {
   signOutAccount,
   subscribeAuthState,
   testFirestoreConnection,
+  updateActiveFrontsAndCycle,
+  updateErrorResolvedDoc,
+  updateFrontCursorSettings,
 } from './services/firebase';
 import type {
   ActiveSessionPlan,
@@ -108,6 +117,14 @@ function MainApp() {
   const [geminiConfigured, setGeminiConfigured] = useState(false);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
 
+  // Lazy-loading & pagination controls for Firestore quota efficiency
+  const [diaryCursor, setDiaryCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreDiaryEvents, setHasMoreDiaryEvents] = useState(false);
+  const [loadingMoreDiary, setLoadingMoreDiary] = useState(false);
+  const [handbooksLoaded, setHandbooksLoaded] = useState(false);
+  const [essaysLoaded, setEssaysLoaded] = useState(false);
+  const [doubtsLoaded, setDoubtsLoaded] = useState(false);
+
   const refreshDriveScan = useCallback(async (explicitToken?: string | null) => {
     const token = explicitToken ?? getInMemoryDriveToken();
     if (!token) return;
@@ -134,12 +151,20 @@ function MainApp() {
     const unsub = subscribeAuthState(async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
+      setHandbooksLoaded(false);
+      setEssaysLoaded(false);
+      setDoubtsLoaded(false);
+      setDiaryCursor(null);
+      setHasMoreDiaryEvents(false);
+
       if (nextUser) {
         setMode('real');
         setLoadingUserState(true);
         try {
           const loaded = await loadUserStudyState(nextUser);
-          setRealState(loaded);
+          setRealState(loaded.state);
+          setDiaryCursor(loaded.diaryCursor);
+          setHasMoreDiaryEvents(loaded.hasMoreDiaryEvents);
           const token = getInMemoryDriveToken();
           if (token) {
             await refreshDriveScan(token);
@@ -245,10 +270,14 @@ function MainApp() {
     overrideFrontId?: FrontId,
   ) => {
     setBannerMessage(null);
-    let parsed = parseCommandDeterministic(command, activeState.activeFronts);
+    const parsed = parseCommandDeterministic(command, activeState.activeFronts);
 
-    // Optional Gemini intent refinement when configured (code gatekeeper always rules)
-    if (geminiConfigured && !overrideFrontId) {
+    // Hybrid AI routing: use Gemini ONLY when the typed phrase is genuinely ambiguous
+    if (
+      geminiConfigured &&
+      !overrideFrontId &&
+      isCommandAmbiguousForAi(command, parsed)
+    ) {
       try {
         const aiParsed = await requestSessionParse(command, activeState.activeFronts);
         if (aiParsed.minutes >= 5) parsed.minutes = aiParsed.minutes;
@@ -502,34 +531,37 @@ function MainApp() {
       if (nextActive.length >= 8) return;
       nextActive.push(frontId);
     }
+    const nextCycle = buildCycleForActiveFronts(nextActive);
     const updated: UserStudyState = {
       ...activeState,
       activeFronts: nextActive,
-      cycleOrder: buildCycleForActiveFronts(nextActive),
+      cycleOrder: nextCycle,
     };
     setActiveState(() => updated);
     if (mode === 'real' && user) {
-      await saveOnboardingTransaction(user, updated);
+      await updateActiveFrontsAndCycle(user, nextActive, nextCycle);
     }
   };
 
   const handleToggleFrontPaused = async (frontId: FrontId) => {
     const cur = activeState.frontCursors[frontId];
+    const nextPaused = !cur.paused;
     const updated: UserStudyState = {
       ...activeState,
       frontCursors: {
         ...activeState.frontCursors,
-        [frontId]: { ...cur, paused: !cur.paused },
+        [frontId]: { ...cur, paused: nextPaused },
       },
     };
     setActiveState(() => updated);
     if (mode === 'real' && user) {
-      await saveOnboardingTransaction(user, updated);
+      await updateFrontCursorSettings(user, frontId, { paused: nextPaused });
     }
   };
 
   const handleChangeFrontFormat = async (frontId: FrontId, format: StudyFormat) => {
     const cur = activeState.frontCursors[frontId];
+    if (cur.preferredFormat === format) return;
     const updated: UserStudyState = {
       ...activeState,
       frontCursors: {
@@ -539,7 +571,7 @@ function MainApp() {
     };
     setActiveState(() => updated);
     if (mode === 'real' && user) {
-      await saveOnboardingTransaction(user, updated);
+      await updateFrontCursorSettings(user, frontId, { preferredFormat: format });
     }
   };
 
@@ -582,7 +614,7 @@ function MainApp() {
       errorNotebook: s.errorNotebook.map((e) => (e.id === entry.id ? toggled : e)),
     }));
     if (mode === 'real' && user) {
-      await saveErrorNotebookDoc(user, toggled);
+      await updateErrorResolvedDoc(user, entry.id, toggled.resolved);
     }
   };
 
@@ -592,6 +624,127 @@ function MainApp() {
       await saveDoubtDoc(user, doubt);
     }
   };
+
+  const ensureHandbooksLoaded = useCallback(async () => {
+    if (mode !== 'real' || !user || handbooksLoaded) return;
+    setHandbooksLoaded(true);
+    try {
+      const list = await loadHandbooksCollection(user);
+      setRealState((prev) => {
+        const seen = new Set(prev.handbooks.map((h) => h.id));
+        const merged = [...prev.handbooks, ...list.filter((h) => !seen.has(h.id))];
+        return { ...prev, handbooks: merged };
+      });
+    } catch (err) {
+      setHandbooksLoaded(false);
+      setBannerMessage(
+        err instanceof Error ? err.message : 'Erro ao carregar apostilas salvas.',
+      );
+    }
+  }, [mode, user, handbooksLoaded]);
+
+  const ensureEssaysLoaded = useCallback(async () => {
+    if (mode !== 'real' || !user || essaysLoaded) return;
+    setEssaysLoaded(true);
+    try {
+      const list = await loadEssaysCollection(user);
+      setRealState((prev) => {
+        const seen = new Set(prev.essays.map((e) => e.id));
+        const merged = [...prev.essays, ...list.filter((e) => !seen.has(e.id))];
+        return { ...prev, essays: merged };
+      });
+    } catch (err) {
+      setEssaysLoaded(false);
+      setBannerMessage(
+        err instanceof Error ? err.message : 'Erro ao carregar histórico de redações.',
+      );
+    }
+  }, [mode, user, essaysLoaded]);
+
+  const ensureDoubtsLoaded = useCallback(async () => {
+    if (mode !== 'real' || !user || doubtsLoaded) return;
+    setDoubtsLoaded(true);
+    try {
+      const list = await loadDoubtsCollection(user);
+      setRealState((prev) => {
+        const seen = new Set(prev.doubts.map((d) => d.id));
+        const merged = [...prev.doubts, ...list.filter((d) => !seen.has(d.id))];
+        return { ...prev, doubts: merged };
+      });
+    } catch (err) {
+      setDoubtsLoaded(false);
+      setBannerMessage(
+        err instanceof Error ? err.message : 'Erro ao carregar dúvidas salvas.',
+      );
+    }
+  }, [mode, user, doubtsLoaded]);
+
+  const handleLoadMoreDiaryEvents = useCallback(async () => {
+    if (mode !== 'real' || !user || !diaryCursor || !hasMoreDiaryEvents || loadingMoreDiary) {
+      return;
+    }
+    setLoadingMoreDiary(true);
+    try {
+      const page = await loadMoreDiaryEventsPage(user, diaryCursor, 50);
+      setDiaryCursor(page.nextCursor);
+      setHasMoreDiaryEvents(page.hasMore);
+      setRealState((prev) => {
+        const existingKeys = new Set(prev.processedIdempotencyKeys);
+        const fresh = page.events.filter((ev) => !existingKeys.has(ev.idempotencyKey));
+        return {
+          ...prev,
+          diaryEvents: [...prev.diaryEvents, ...fresh],
+          processedIdempotencyKeys: [
+            ...prev.processedIdempotencyKeys,
+            ...fresh.map((f) => f.idempotencyKey),
+          ],
+        };
+      });
+    } catch (err) {
+      setBannerMessage(
+        err instanceof Error ? err.message : 'Erro ao carregar eventos anteriores do Diário.',
+      );
+    } finally {
+      setLoadingMoreDiary(false);
+    }
+  }, [mode, user, diaryCursor, hasMoreDiaryEvents, loadingMoreDiary]);
+
+  const ensureAllDiaryEventsLoaded = useCallback(async (): Promise<UserStudyState> => {
+    if (mode !== 'real' || !user || !hasMoreDiaryEvents || !diaryCursor) {
+      return activeState;
+    }
+    setLoadingMoreDiary(true);
+    try {
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = diaryCursor;
+      let more: boolean = hasMoreDiaryEvents;
+      const collected: UserStudyState['diaryEvents'] = [];
+
+      while (more && cursor) {
+        const page = await loadMoreDiaryEventsPage(user, cursor, 100);
+        collected.push(...page.events);
+        cursor = page.nextCursor;
+        more = page.hasMore;
+      }
+
+      setDiaryCursor(cursor);
+      setHasMoreDiaryEvents(false);
+
+      const existingKeys = new Set(activeState.processedIdempotencyKeys);
+      const fresh = collected.filter((ev) => !existingKeys.has(ev.idempotencyKey));
+      const mergedSnapshot: UserStudyState = {
+        ...activeState,
+        diaryEvents: [...activeState.diaryEvents, ...fresh],
+        processedIdempotencyKeys: [
+          ...activeState.processedIdempotencyKeys,
+          ...fresh.map((f) => f.idempotencyKey),
+        ],
+      };
+      setRealState(mergedSnapshot);
+      return mergedSnapshot;
+    } finally {
+      setLoadingMoreDiary(false);
+    }
+  }, [mode, user, hasMoreDiaryEvents, diaryCursor, activeState]);
 
   const handleSaveEssay = async (essay: EssayRecord) => {
     setActiveState((s) => addEssayRecord(s, essay));
@@ -777,6 +930,7 @@ function MainApp() {
             onAuthorizeDrive={handleAuthorizeDrive}
             onLocalPdfLoaded={handleLocalPdfLoaded}
             onSaveHandbook={handleSaveHandbook}
+            onEnsureHandbooksLoaded={ensureHandbooksLoaded}
           />
         ) : section === 'pratica' ? (
           <PracticeAndEssaysView
@@ -790,10 +944,16 @@ function MainApp() {
             onSaveDoubt={handleSaveDoubt}
             onSaveEssay={handleSaveEssay}
             onRecordPracticeBatch={handleRecordPracticeBatch}
+            onEnsureDoubtsLoaded={ensureDoubtsLoaded}
+            onEnsureEssaysLoaded={ensureEssaysLoaded}
           />
         ) : (
           <DiaryAndBackupView
             state={activeState}
+            hasMoreEvents={hasMoreDiaryEvents}
+            loadingMoreEvents={loadingMoreDiary}
+            onLoadMoreEvents={handleLoadMoreDiaryEvents}
+            onEnsureAllEventsLoaded={ensureAllDiaryEventsLoaded}
             onImportConfirm={handleImportConfirm}
             onRetryPendingSync={handleRetryPendingSync}
           />

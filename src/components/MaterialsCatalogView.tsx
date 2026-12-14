@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpenCheck,
   Calculator,
@@ -38,6 +38,7 @@ interface MaterialsCatalogViewProps {
   onAuthorizeDrive: () => void;
   onLocalPdfLoaded: (volumeCode: string) => void;
   onSaveHandbook: (handbook: GeneratedHandbook) => Promise<void>;
+  onEnsureHandbooksLoaded?: () => Promise<void>;
 }
 
 type CatalogTab = 'drive' | 'materiais' | 'guias' | 'videos' | 'apostila06';
@@ -50,9 +51,16 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
   onAuthorizeDrive,
   onLocalPdfLoaded,
   onSaveHandbook,
+  onEnsureHandbooksLoaded,
 }) => {
   const [tab, setTab] = useState<CatalogTab>('drive');
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (tab === 'apostila06') {
+      void onEnsureHandbooksLoaded?.();
+    }
+  }, [tab, onEnsureHandbooksLoaded]);
 
   // Physical Page Calculator state (defaulting to G27 p. 7 -> Vol. 19 p. 1187)
   const [calcCode, setCalcCode] = useState('G27');
@@ -108,7 +116,13 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
     onLocalPdfLoaded(volumeCode);
   };
 
+  const existingHandbookForTopic = useMemo(
+    () => state.handbooks.find((h) => h.topicId === selectedTopicId) ?? null,
+    [state.handbooks, selectedTopicId],
+  );
+
   const handleGenerateHandbook = async () => {
+    if (handbookLoading) return;
     const topic = CANONICAL_TOPICS.find((t) => t.id === selectedTopicId);
     if (!topic) return;
     setHandbookLoading(true);
@@ -134,12 +148,15 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
             physicalPage + 4,
             driveMappings,
           ).catch(() => '');
-          pdfSliceBase64 = await slicePhysicalPagesBase64(
-            mat.volumeNumber,
-            physicalPage,
-            physicalPage + 3,
-            driveMappings,
-          );
+          // Only attach multimodal PDF slice when extracted text is absent/scanned
+          if (excerptText.trim().length < 300) {
+            pdfSliceBase64 = await slicePhysicalPagesBase64(
+              mat.volumeNumber,
+              physicalPage,
+              physicalPage + 3,
+              driveMappings,
+            );
+          }
         } else {
           missingSources.push(`PDF Vol. ${mat.volumeNumber} (${mat.code}) não carregado no momento.`);
         }
@@ -537,9 +554,18 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
                 className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4" />
-                {handbookLoading ? 'Gerando apostila...' : 'Gerar apostila sob pedido'}
+                {handbookLoading
+                  ? 'Gerando apostila...'
+                  : existingHandbookForTopic
+                    ? 'Gerar nova versão com a IA'
+                    : 'Gerar apostila sob pedido'}
               </button>
             </div>
+            {existingHandbookForTopic && (
+              <div className="p-3 rounded bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534]">
+                Já existe uma apostila salva para <strong>{selectedTopicId}</strong> logo abaixo (reaproveitada sem gastar cota da IA). Clique no botão acima apenas se desejar gerar uma nova versão.
+              </div>
+            )}
             {handbookError && (
               <div className="p-3 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
                 {handbookError}

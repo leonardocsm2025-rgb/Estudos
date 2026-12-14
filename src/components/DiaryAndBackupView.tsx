@@ -12,15 +12,24 @@ import type { UserStudyState } from '../types/study';
 
 interface DiaryAndBackupViewProps {
   state: UserStudyState;
+  hasMoreEvents?: boolean;
+  loadingMoreEvents?: boolean;
+  onLoadMoreEvents?: () => Promise<void>;
+  onEnsureAllEventsLoaded?: () => Promise<UserStudyState>;
   onImportConfirm: (preview: ImportPreviewSummary) => Promise<void>;
   onRetryPendingSync: () => Promise<void>;
 }
 
 export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
   state,
+  hasMoreEvents = false,
+  loadingMoreEvents = false,
+  onLoadMoreEvents,
+  onEnsureAllEventsLoaded,
   onImportConfirm,
   onRetryPendingSync,
 }) => {
+  const [exporting, setExporting] = useState(false);
   const [importText, setImportText] = useState('');
   const [importPreview, setImportPreview] = useState<ImportPreviewSummary | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
@@ -100,31 +109,49 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
           )}
           <button
             type="button"
-            onClick={() =>
-              triggerDownload(
-                exportDiaryJson(state),
-                'estudos_trt_4_0_diario.json',
-                'application/json',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9]"
+            disabled={exporting}
+            onClick={async () => {
+              setExporting(true);
+              try {
+                const fullState = onEnsureAllEventsLoaded
+                  ? await onEnsureAllEventsLoaded()
+                  : state;
+                triggerDownload(
+                  exportDiaryJson(fullState),
+                  'estudos_trt_4_0_diario.json',
+                  'application/json',
+                );
+              } finally {
+                setExporting(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5" />
-            Exportar JSON
+            {exporting ? 'Preparando...' : 'Exportar JSON'}
           </button>
           <button
             type="button"
-            onClick={() =>
-              triggerDownload(
-                exportDiaryJsonl(state),
-                'estudos_trt_4_0_eventos.jsonl',
-                'application/x-ndjson',
-              )
-            }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9]"
+            disabled={exporting}
+            onClick={async () => {
+              setExporting(true);
+              try {
+                const fullState = onEnsureAllEventsLoaded
+                  ? await onEnsureAllEventsLoaded()
+                  : state;
+                triggerDownload(
+                  exportDiaryJsonl(fullState),
+                  'estudos_trt_4_0_eventos.jsonl',
+                  'application/x-ndjson',
+                );
+              } finally {
+                setExporting(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] disabled:opacity-60"
           >
             <Download className="w-3.5 h-3.5" />
-            Exportar JSONL
+            {exporting ? 'Preparando...' : 'Exportar JSONL'}
           </button>
         </div>
       </div>
@@ -158,6 +185,20 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
                 </div>
               </div>
             ))}
+            {hasMoreEvents && onLoadMoreEvents && (
+              <div className="p-4 text-center bg-[#FAF9F6]">
+                <button
+                  type="button"
+                  disabled={loadingMoreEvents}
+                  onClick={() => void onLoadMoreEvents()}
+                  className="px-4 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#1E3A8A] hover:bg-[#F1F5F9] disabled:opacity-60"
+                >
+                  {loadingMoreEvents
+                    ? 'Carregando registros anteriores...'
+                    : 'Carregar registros anteriores'}
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

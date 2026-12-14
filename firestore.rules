@@ -50,7 +50,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'email', 'displayName', 'schemaVersion', 'stateRevision',
           'lastEventId', 'onboardingCompleted', 'weeklyHoursTarget',
-          'activeFronts', 'cycleOrder', 'cycleTurnIndex', 'createdAt', 'updatedAt'
+          'activeFronts', 'cycleOrder', 'cycleTurnIndex',
+          'totalSessionsCount', 'totalNetMinutes', 'createdAt', 'updatedAt'
         ])
         && data.uid == uid
         && data.uid == request.auth.uid
@@ -65,7 +66,9 @@ service cloud.firestore {
         && data.activeFronts.size() >= 1
         && isBoundedStringList(data.cycleOrder, 30)
         && data.cycleOrder.size() >= 1
-        && data.cycleTurnIndex is int && data.cycleTurnIndex >= 0;
+        && data.cycleTurnIndex is int && data.cycleTurnIndex >= 0
+        && (!('totalSessionsCount' in data) || (data.totalSessionsCount is int && data.totalSessionsCount >= 0))
+        && (!('totalNetMinutes' in data) || (data.totalNetMinutes is int && data.totalNetMinutes >= 0));
     }
 
     function isValidFrontCursor(data, uid, frontId) {
@@ -295,6 +298,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'weeklyHoursTarget', 'onboardingCompleted',
           'activeFronts', 'cycleOrder', 'cycleTurnIndex',
+          'totalSessionsCount', 'totalNetMinutes',
           'stateRevision', 'lastEventId', 'updatedAt'
         ]);
       allow delete: if false;

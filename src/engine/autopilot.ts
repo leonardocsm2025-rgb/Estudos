@@ -98,6 +98,34 @@ export function parseCommandDeterministic(
   };
 }
 
+/**
+ * Returns true only when the user typed a free-form natural-language request
+ * that the deterministic parser could not confidently resolve to a front,
+ * target code/topic, or standard time/continuation phrase.
+ */
+export function isCommandAmbiguousForAi(
+  command: string,
+  parsed: ParsedCommandResult,
+): boolean {
+  const cleaned = command.trim();
+  if (!cleaned) return false;
+  if (parsed.requestedTarget || parsed.requestedFrontId) return false;
+
+  const isStandardContinuation =
+    /^(?:continuar|retomar|onde parei|revisar|revis[õo]es|praticar|quest[õo]es|estudar)?[\s.,]*(?:tenho|com|por|de)?[\s.,]*(?:\d{1,3}\s*(?:min|minutos?|h|horas?|m))?[\s.,]*$/i.test(
+      cleaned,
+    );
+  if (isStandardContinuation) return false;
+
+  const hasKnownActionAndTime =
+    /\b(?:continuar|retomar|revisar|praticar|quest[õo]es)\b/i.test(cleaned) &&
+    /\d{1,3}\s*(?:min|minutos?|h|horas?)/i.test(cleaned) &&
+    cleaned.split(/\s+/).length <= 7;
+  if (hasKnownActionAndTime) return false;
+
+  return cleaned.length >= 10;
+}
+
 export function buildCycleForActiveFronts(activeFronts: FrontId[]): FrontId[] {
   const activeSet = new Set(activeFronts);
   const filtered = STANDARD_TWENTY_ROTATION.filter((f) => activeSet.has(f));
@@ -698,11 +726,13 @@ export function computeConsolidatedMetrics(
     }
   }
 
-  const totalSessionsCount = state.diaryEvents.filter((e) => e.type === 'sessao').length;
-  const totalNetMinutes = state.diaryEvents.reduce(
+  const loadedSessionsCount = state.diaryEvents.filter((e) => e.type === 'sessao').length;
+  const loadedNetMinutes = state.diaryEvents.reduce(
     (acc, e) => acc + (e.netMinutes ?? 0),
     0,
   );
+  const totalSessionsCount = Math.max(loadedSessionsCount, state.totalSessionsCount ?? 0);
+  const totalNetMinutes = Math.max(loadedNetMinutes, state.totalNetMinutes ?? 0);
 
   const reviewBucket = getGuidedReviewQueue(state, todayStr);
 

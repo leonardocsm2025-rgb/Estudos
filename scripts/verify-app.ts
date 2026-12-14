@@ -4,7 +4,12 @@ import {
   INGESTION_REPORT,
   calculatePhysicalPage,
 } from '../src/data/canonicalRegistry';
-import { buildGuidedSessionPlan, computeConsolidatedMetrics } from '../src/engine/autopilot';
+import {
+  buildGuidedSessionPlan,
+  computeConsolidatedMetrics,
+  isCommandAmbiguousForAi,
+  parseCommandDeterministic,
+} from '../src/engine/autopilot';
 import {
   applyDiaryEvent,
   createSimpleEvent,
@@ -204,6 +209,31 @@ assert.equal(prepLp.plan?.readingRange?.startOriginPage, 6);
 assert.equal(prepLp.plan?.readingRange?.endOriginPage, 16);
 assert.equal(prepLp.plan?.readingRange?.minutes, 55);
 assert.equal(prepLp.plan?.practicePlan?.questionsCount, 0);
+
+console.log('9) Verificando economia de cota IA e métricas com diário paginado...');
+const clearCmds = [
+  'Continuar. Tenho 55 minutos',
+  'Continuar. Tenho 45 minutos',
+  'Quero ir direto à p. 43 de G28',
+  'Estudar Português por 55 minutos',
+  'Tenho 30 min para revisar',
+];
+for (const cmd of clearCmds) {
+  const parsed = parseCommandDeterministic(cmd, zero.activeFronts);
+  assert.equal(isCommandAmbiguousForAi(cmd, parsed), false, `Não deveria gastar IA em: ${cmd}`);
+}
+const ambiguousCmd = 'Quero focar naquele tema sobre estabilidade da gestante hoje';
+const parsedAmbiguous = parseCommandDeterministic(ambiguousCmd, zero.activeFronts);
+assert.equal(isCommandAmbiguousForAi(ambiguousCmd, parsedAmbiguous), true);
+
+const pagedState = {
+  ...afterClose55,
+  totalSessionsCount: 42,
+  totalNetMinutes: 2150,
+};
+const pagedMetrics = computeConsolidatedMetrics(pagedState, '2026-12-14');
+assert.equal(pagedMetrics.totalSessionsCount, 42);
+assert.equal(pagedMetrics.totalNetMinutes, 2150);
 
 console.log('TODOS OS TESTES DE MOTOR E REGRAS PASSARAM COM SUCESSO.');
 

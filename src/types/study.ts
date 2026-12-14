@@ -307,6 +307,8 @@ export interface UserStudyState {
   activeFronts: FrontId[];
   cycleOrder: FrontId[];
   cycleTurnIndex: number;
+  totalSessionsCount?: number;
+  totalNetMinutes?: number;
   frontCursors: Record<FrontId, FrontCursor>;
   topicProgress: Record<string, TopicProgress>;
   reviewQueue: Record<string, ReviewScheduleItem>;

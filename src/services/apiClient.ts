@@ -11,6 +11,12 @@ async function postJson<TResponse>(url: string, body: unknown): Promise<TRespons
   });
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 429) {
+      throw new Error(
+        (payload as { error?: string }).error ||
+          'Cota ou limite temporário da IA Gemini atingido. Aguarde alguns minutos antes de tentar novamente.',
+      );
+    }
     throw new Error(
       (payload as { error?: string }).error ||
         `Erro de comunicação com o servidor (HTTP ${res.status}).`,

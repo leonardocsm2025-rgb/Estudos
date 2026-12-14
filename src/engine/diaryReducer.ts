@@ -72,6 +72,8 @@ export function createZeroState(mode: 'real' | 'demo' = 'real'): UserStudyState 
     activeFronts: [...DEFAULT_FIVE_FRONTS],
     cycleOrder: buildCycleForActiveFronts(DEFAULT_FIVE_FRONTS),
     cycleTurnIndex: 0,
+    totalSessionsCount: 0,
+    totalNetMinutes: 0,
     frontCursors,
     topicProgress: {},
     reviewQueue: {},
@@ -292,11 +294,22 @@ export function applyDiaryEvent(
     }
   }
 
+  const prevSessionsCount = Math.max(
+    state.totalSessionsCount ?? 0,
+    state.diaryEvents.filter((e) => e.type === 'sessao').length,
+  );
+  const prevNetMinutes = Math.max(
+    state.totalNetMinutes ?? 0,
+    state.diaryEvents.reduce((acc, e) => acc + (e.netMinutes ?? 0), 0),
+  );
+
   const nextState: UserStudyState = {
     ...state,
     stateRevision: state.stateRevision + 1,
     lastEventId: event.id,
     cycleTurnIndex: nextCycleTurnIndex,
+    totalSessionsCount: prevSessionsCount + (event.type === 'sessao' ? 1 : 0),
+    totalNetMinutes: prevNetMinutes + Math.max(0, event.netMinutes ?? 0),
     frontCursors: nextFrontCursors,
     topicProgress: nextTopicProgress,
     reviewQueue: nextReviewQueue,

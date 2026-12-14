@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -43,6 +43,8 @@ interface PracticeAndEssaysViewProps {
     correct: number;
     note: string;
   }) => Promise<void>;
+  onEnsureDoubtsLoaded?: () => Promise<void>;
+  onEnsureEssaysLoaded?: () => Promise<void>;
 }
 
 type PracticeTab = 'banco' | 'caderno101' | 'erros' | 'redacao';
@@ -58,10 +60,20 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
   onSaveDoubt,
   onSaveEssay,
   onRecordPracticeBatch,
+  onEnsureDoubtsLoaded,
+  onEnsureEssaysLoaded,
 }) => {
   const [tab, setTab] = useState<PracticeTab>('banco');
   const [search, setSearch] = useState('');
   const [showCadernoViewer, setShowCadernoViewer] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (tab === 'erros') {
+      void onEnsureDoubtsLoaded?.();
+    } else if (tab === 'redacao') {
+      void onEnsureEssaysLoaded?.();
+    }
+  }, [tab, onEnsureDoubtsLoaded, onEnsureEssaysLoaded]);
 
   // Quick batch practice form
   const [batchTopicId, setBatchTopicId] = useState('M067.01');
@@ -81,6 +93,7 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
   const [doubtText, setDoubtText] = useState('');
   const [doubtLoading, setDoubtLoading] = useState(false);
   const [doubtError, setDoubtError] = useState<string | null>(null);
+  const [matchedSavedDoubt, setMatchedSavedDoubt] = useState<DoubtEntry | null>(null);
 
   // Essay workshop
   const [essayPrompt, setEssayPrompt] = useState(
@@ -151,9 +164,25 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
     setErrQuestionId('');
   };
 
-  const handleAskDoubt = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!doubtText.trim()) return;
+  const handleAskDoubt = async (e?: React.FormEvent, forceRegenerate = false) => {
+    e?.preventDefault();
+    const cleaned = doubtText.trim();
+    if (!cleaned || doubtLoading) return;
+
+    const normalizedQuestion = cleaned.toLowerCase().replace(/\s+/g, ' ');
+    const existingDoubt = state.doubts.find(
+      (d) =>
+        d.topicId === doubtTopicId &&
+        d.question.trim().toLowerCase().replace(/\s+/g, ' ') === normalizedQuestion,
+    );
+
+    if (existingDoubt && !forceRegenerate) {
+      setMatchedSavedDoubt(existingDoubt);
+      setDoubtError(null);
+      return;
+    }
+
+    setMatchedSavedDoubt(null);
     setDoubtLoading(true);
     setDoubtError(null);
     try {
@@ -162,14 +191,14 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
         topicId: doubtTopicId,
         topicTitle: topic?.title ?? doubtTopicId,
         frontLabel: topic?.primaryFrontId ?? 'direito_trabalho',
-        question: doubtText.trim(),
+        question: cleaned,
         sourceRef: topic?.localizacao ?? 'Edital TRT3',
       });
       const doubt: DoubtEntry = {
         id: `dbt_${Date.now()}`,
         topicId: doubtTopicId,
         frontId: (topic?.primaryFrontId ?? 'direito_trabalho') as FrontId,
-        question: doubtText.trim(),
+        question: cleaned,
         sourceRef: topic?.localizacao ?? 'Edital TRT3',
         aiExplanation: res.explanation,
         resolved: false,
@@ -188,6 +217,7 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
 
   const handleSubmitEssay = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (essayLoading) return;
     if (!essayTitle.trim() || essayBody.trim().length < 50) {
       setEssayError('Informe título e um texto dissertativo completo antes de corrigir.');
       return;
@@ -580,10 +610,31 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
               <textarea
                 rows={3}
                 value={doubtText}
-                onChange={(e) => setDoubtText(e.target.value)}
+                onChange={(e) => {
+                  setDoubtText(e.target.value);
+                  setMatchedSavedDoubt(null);
+                }}
                 placeholder="Escreva sua dúvida conceitual ou sobre alternativa..."
                 className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs"
               />
+              {matchedSavedDoubt && (
+                <div className="p-3 rounded bg-[#F0FDF4] border border-[#BBF7D0] space-y-2 text-xs text-[#166534]">
+                  <div className="font-semibold">
+                    Esta dúvida já foi respondida e salva em {matchedSavedDoubt.topicId} (reaproveitada sem gastar cota da IA):
+                  </div>
+                  <div className="text-[#111827] whitespace-pre-wrap leading-relaxed bg-white p-2.5 rounded border border-[#E5E7EB]">
+                    {matchedSavedDoubt.aiExplanation}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={doubtLoading}
+                    onClick={() => void handleAskDoubt(undefined, true)}
+                    className="px-3 py-1.5 rounded border border-[#1E3A8A] text-[#1E3A8A] bg-white font-medium hover:bg-[#F1F5F9]"
+                  >
+                    Pedir nova resposta à IA mesmo assim
+                  </button>
+                </div>
+              )}
               {doubtError && (
                 <div className="p-2.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
                   {doubtError}

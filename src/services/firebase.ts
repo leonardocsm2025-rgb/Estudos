@@ -16,14 +16,21 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   orderBy,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   runTransaction,
   serverTimestamp,
   setDoc,
-  type Timestamp,
+  startAfter,
+  updateDoc,
   writeBatch,
+  type DocumentData,
+  type QueryDocumentSnapshot,
+  type Timestamp,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { ALL_FRONT_IDS } from '../data/canonicalRules';
@@ -37,6 +44,7 @@ import type {
   FrontId,
   GeneratedHandbook,
   ReviewScheduleItem,
+  StudyFormat,
   TopicProgress,
   UserStudyState,
 } from '../types/study';
@@ -46,10 +54,31 @@ const DATABASE_ID =
   'ai-studio-43a4cc20-203b-41b9-956e-8bd886a23f27';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, DATABASE_ID);
+
+function createFirestoreDb() {
+  if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+    try {
+      return initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        DATABASE_ID,
+      );
+    } catch {
+      return getFirestore(app, DATABASE_ID);
+    }
+  }
+  return getFirestore(app, DATABASE_ID);
+}
+
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 
 export const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
+export const DIARY_INITIAL_LIMIT = 25;
 
 // Strict in-memory token store (never persisted in localStorage/sessionStorage)
 let inMemoryDriveAccessToken: string | null = null;
@@ -93,8 +122,9 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null,
 ): never {
+  const rawMessage = error instanceof Error ? error.message : String(error);
   const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
+    error: rawMessage,
     authInfo: {
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
@@ -111,6 +141,17 @@ export function handleFirestoreError(
     path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
+
+  if (/quota exceeded|resource-exhausted|resource_exhausted/i.test(rawMessage)) {
+    const projectId = (firebaseConfig as { projectId?: string }).projectId || '';
+    const upgradeHint = projectId
+      ? ` Verifique o consumo em https://console.firebase.google.com/project/${projectId}/firestore/databases/${DATABASE_ID}/data?openUpgradeDialog=true.`
+      : '';
+    throw new Error(
+      `Cota diária gratuita do Firebase Firestore atingida. A cota é redefinida diariamente à meia-noite (horário do Pacífico). Seus registros locais permanecem preservados na fila de reenvio.${upgradeHint}`,
+    );
+  }
+
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -265,7 +306,28 @@ function serializeDiaryEvent(uid: string, ev: DiaryEvent) {
   };
 }
 
-export async function loadUserStudyState(user: User): Promise<UserStudyState> {
+export interface InitialStudyLoadResult {
+  state: UserStudyState;
+  diaryCursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMoreDiaryEvents: boolean;
+}
+
+function mapDiaryDoc(d: QueryDocumentSnapshot<DocumentData>): DiaryEvent {
+  const data = d.data() as DiaryEvent & { createdAt?: unknown };
+  return {
+    ...data,
+    recordedAt: data.recordedAt || timestampToIso(data.createdAt),
+    syncStatus: 'sincronizado',
+  };
+}
+
+/**
+ * Loads ONLY essential operational collections at login (profile, cursors,
+ * topic progress, spaced repetition queue, recent error notebook, and the most
+ * recent 25 diary events). Secondary historical collections (handbooks, essays,
+ * doubts, and older diary pages) are loaded lazily on demand.
+ */
+export async function loadUserStudyState(user: User): Promise<InitialStudyLoadResult> {
   const uid = user.uid;
   const zero = createZeroState('real');
   const userDocRef = doc(db, 'users', uid);
@@ -278,7 +340,6 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
   }
 
   if (!userSnap.exists()) {
-    // Initialize clean zero profile + default front cursors atomically
     try {
       const batch = writeBatch(db);
       batch.set(userDocRef, {
@@ -293,6 +354,8 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
         activeFronts: zero.activeFronts,
         cycleOrder: zero.cycleOrder,
         cycleTurnIndex: 0,
+        totalSessionsCount: 0,
+        totalNetMinutes: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -306,37 +369,36 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
     }
-    return zero;
+    return {
+      state: zero,
+      diaryCursor: null,
+      hasMoreDiaryEvents: false,
+    };
   }
 
   const profile = userSnap.data();
 
   try {
-    const [
-      cursorsSnap,
-      topicsSnap,
-      reviewsSnap,
-      eventsSnap,
-      errorsSnap,
-      doubtsSnap,
-      essaysSnap,
-      handbooksSnap,
-    ] = await Promise.all([
-      getDocs(query(collection(db, 'users', uid, 'frontCursors'), limit(20))),
-      getDocs(query(collection(db, 'users', uid, 'topicStates'), limit(500))),
-      getDocs(query(collection(db, 'users', uid, 'reviewQueue'), limit(500))),
-      getDocs(
-        query(
-          collection(db, 'users', uid, 'diaryEvents'),
-          orderBy('createdAt', 'desc'),
-          limit(300),
+    const [cursorsSnap, topicsSnap, reviewsSnap, eventsSnap, errorsSnap] =
+      await Promise.all([
+        getDocs(query(collection(db, 'users', uid, 'frontCursors'), limit(20))),
+        getDocs(query(collection(db, 'users', uid, 'topicStates'), limit(500))),
+        getDocs(query(collection(db, 'users', uid, 'reviewQueue'), limit(500))),
+        getDocs(
+          query(
+            collection(db, 'users', uid, 'diaryEvents'),
+            orderBy('createdAt', 'desc'),
+            limit(DIARY_INITIAL_LIMIT + 1),
+          ),
         ),
-      ),
-      getDocs(query(collection(db, 'users', uid, 'errorNotebook'), limit(250))),
-      getDocs(query(collection(db, 'users', uid, 'doubts'), limit(150))),
-      getDocs(query(collection(db, 'users', uid, 'essays'), limit(100))),
-      getDocs(query(collection(db, 'users', uid, 'handbooks'), limit(100))),
-    ]);
+        getDocs(
+          query(
+            collection(db, 'users', uid, 'errorNotebook'),
+            orderBy('createdAt', 'desc'),
+            limit(100),
+          ),
+        ),
+      ]);
 
     const frontCursors = { ...zero.frontCursors };
     cursorsSnap.forEach((d) => {
@@ -356,17 +418,18 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
       if (data.topicId) reviewQueue[data.topicId] = data;
     });
 
+    const hasMoreDiaryEvents = eventsSnap.docs.length > DIARY_INITIAL_LIMIT;
+    const eventDocs = hasMoreDiaryEvents
+      ? eventsSnap.docs.slice(0, DIARY_INITIAL_LIMIT)
+      : eventsSnap.docs;
+
     const diaryEvents: DiaryEvent[] = [];
     const processedIdempotencyKeys: string[] = [];
-    eventsSnap.forEach((d) => {
-      const data = d.data() as DiaryEvent & { createdAt?: unknown };
-      diaryEvents.push({
-        ...data,
-        recordedAt: data.recordedAt || timestampToIso(data.createdAt),
-        syncStatus: 'sincronizado',
-      });
-      if (data.idempotencyKey) processedIdempotencyKeys.push(data.idempotencyKey);
-    });
+    for (const d of eventDocs) {
+      const ev = mapDiaryDoc(d);
+      diaryEvents.push(ev);
+      if (ev.idempotencyKey) processedIdempotencyKeys.push(ev.idempotencyKey);
+    }
 
     const errorNotebook: ErrorNotebookEntry[] = [];
     errorsSnap.forEach((d) => {
@@ -374,25 +437,13 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
       errorNotebook.push({ ...data, createdAt: timestampToIso(data.createdAt) });
     });
 
-    const doubts: DoubtEntry[] = [];
-    doubtsSnap.forEach((d) => {
-      const data = d.data() as DoubtEntry;
-      doubts.push({ ...data, createdAt: timestampToIso(data.createdAt) });
-    });
+    const loadedSessionsCount = diaryEvents.filter((e) => e.type === 'sessao').length;
+    const loadedNetMinutes = diaryEvents.reduce(
+      (acc, e) => acc + (e.netMinutes ?? 0),
+      0,
+    );
 
-    const essays: EssayRecord[] = [];
-    essaysSnap.forEach((d) => {
-      const data = d.data() as EssayRecord;
-      essays.push({ ...data, createdAt: timestampToIso(data.createdAt) });
-    });
-
-    const handbooks: GeneratedHandbook[] = [];
-    handbooksSnap.forEach((d) => {
-      const data = d.data() as GeneratedHandbook;
-      handbooks.push({ ...data, createdAt: timestampToIso(data.createdAt) });
-    });
-
-    return {
+    const state: UserStudyState = {
       ...zero,
       stateRevision: Number(profile.stateRevision) || 0,
       lastEventId: profile.lastEventId ?? null,
@@ -401,18 +452,123 @@ export async function loadUserStudyState(user: User): Promise<UserStudyState> {
       activeFronts: (profile.activeFronts as FrontId[]) ?? zero.activeFronts,
       cycleOrder: (profile.cycleOrder as FrontId[]) ?? zero.cycleOrder,
       cycleTurnIndex: Number(profile.cycleTurnIndex) || 0,
+      totalSessionsCount: Math.max(
+        Number(profile.totalSessionsCount) || 0,
+        loadedSessionsCount,
+      ),
+      totalNetMinutes: Math.max(
+        Number(profile.totalNetMinutes) || 0,
+        loadedNetMinutes,
+      ),
       frontCursors,
       topicProgress,
       reviewQueue,
       errorNotebook,
-      doubts,
-      essays,
-      handbooks,
       diaryEvents,
       processedIdempotencyKeys,
     };
+
+    return {
+      state,
+      diaryCursor: eventDocs[eventDocs.length - 1] ?? null,
+      hasMoreDiaryEvents,
+    };
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `users/${uid}`);
+  }
+}
+
+export async function loadMoreDiaryEventsPage(
+  user: User,
+  afterDoc: QueryDocumentSnapshot<DocumentData>,
+  pageSize = 50,
+): Promise<{
+  events: DiaryEvent[];
+  nextCursor: QueryDocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}> {
+  const uid = user.uid;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'diaryEvents'),
+        orderBy('createdAt', 'desc'),
+        startAfter(afterDoc),
+        limit(pageSize + 1),
+      ),
+    );
+    const hasMore = snap.docs.length > pageSize;
+    const docs = hasMore ? snap.docs.slice(0, pageSize) : snap.docs;
+    return {
+      events: docs.map(mapDiaryDoc),
+      nextCursor: docs[docs.length - 1] ?? null,
+      hasMore,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/diaryEvents`);
+  }
+}
+
+export async function loadHandbooksCollection(user: User): Promise<GeneratedHandbook[]> {
+  const uid = user.uid;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'handbooks'),
+        orderBy('createdAt', 'desc'),
+        limit(100),
+      ),
+    );
+    const list: GeneratedHandbook[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as GeneratedHandbook;
+      list.push({ ...data, createdAt: timestampToIso(data.createdAt) });
+    });
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/handbooks`);
+  }
+}
+
+export async function loadEssaysCollection(user: User): Promise<EssayRecord[]> {
+  const uid = user.uid;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'essays'),
+        orderBy('createdAt', 'desc'),
+        limit(100),
+      ),
+    );
+    const list: EssayRecord[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as EssayRecord;
+      list.push({ ...data, createdAt: timestampToIso(data.createdAt) });
+    });
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/essays`);
+  }
+}
+
+export async function loadDoubtsCollection(user: User): Promise<DoubtEntry[]> {
+  const uid = user.uid;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'doubts'),
+        orderBy('createdAt', 'desc'),
+        limit(100),
+      ),
+    );
+    const list: DoubtEntry[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as DoubtEntry;
+      list.push({ ...data, createdAt: timestampToIso(data.createdAt) });
+    });
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/doubts`);
   }
 }
 
@@ -439,6 +595,8 @@ export async function saveOnboardingTransaction(
           activeFronts: nextState.activeFronts,
           cycleOrder: nextState.cycleOrder,
           cycleTurnIndex: nextState.cycleTurnIndex,
+          totalSessionsCount: nextState.totalSessionsCount ?? 0,
+          totalNetMinutes: nextState.totalNetMinutes ?? 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
@@ -450,6 +608,8 @@ export async function saveOnboardingTransaction(
           activeFronts: nextState.activeFronts,
           cycleOrder: nextState.cycleOrder,
           cycleTurnIndex: nextState.cycleTurnIndex,
+          totalSessionsCount: nextState.totalSessionsCount ?? 0,
+          totalNetMinutes: nextState.totalNetMinutes ?? 0,
           stateRevision: nextState.stateRevision,
           lastEventId: nextState.lastEventId,
           updatedAt: serverTimestamp(),
@@ -463,6 +623,52 @@ export async function saveOnboardingTransaction(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
+  }
+}
+
+/**
+ * Targeted 1-write update when toggling active fronts in the cycle.
+ */
+export async function updateActiveFrontsAndCycle(
+  user: User,
+  activeFronts: FrontId[],
+  cycleOrder: FrontId[],
+): Promise<void> {
+  const uid = user.uid;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      activeFronts,
+      cycleOrder,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+  }
+}
+
+/**
+ * Targeted 1-write update for a single front cursor (paused / preferredFormat).
+ */
+export async function updateFrontCursorSettings(
+  user: User,
+  frontId: FrontId,
+  patch: {
+    paused?: boolean;
+    preferredFormat?: StudyFormat;
+  },
+): Promise<void> {
+  const uid = user.uid;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'frontCursors', frontId), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.UPDATE,
+      `users/${uid}/frontCursors/${frontId}`,
+    );
   }
 }
 
@@ -494,10 +700,17 @@ export async function saveDiaryEventTransaction(
         cycleOrder: nextState.cycleOrder,
         weeklyHoursTarget: nextState.weeklyHoursTarget,
         onboardingCompleted: nextState.onboardingCompleted,
+        totalSessionsCount: nextState.totalSessionsCount ?? 0,
+        totalNetMinutes: nextState.totalNetMinutes ?? 0,
         updatedAt: serverTimestamp(),
       });
 
-      if (event.frontId && nextState.frontCursors[event.frontId]) {
+      // Only write frontCursor when the event actually mutated cursor state ('sessao')
+      if (
+        event.type === 'sessao' &&
+        event.frontId &&
+        nextState.frontCursors[event.frontId]
+      ) {
         const cursorRef = doc(db, 'users', uid, 'frontCursors', event.frontId);
         tx.set(cursorRef, serializeFrontCursor(uid, nextState.frontCursors[event.frontId]));
       }
@@ -531,44 +744,38 @@ export async function saveErrorNotebookDoc(
   const uid = user.uid;
   const ref = doc(db, 'users', uid, 'errorNotebook', entry.id);
   try {
-    const existing = await getDoc(ref);
-    if (existing.exists()) {
-      await setDoc(
-        ref,
-        {
-          ownerId: uid,
-          id: entry.id,
-          topicId: entry.topicId,
-          questionId: entry.questionId,
-          sourceRef: entry.sourceRef.slice(0, 200),
-          cause: entry.cause,
-          summary: entry.summary.slice(0, 1500),
-          decisiveRule: entry.decisiveRule.slice(0, 1500),
-          resolved: Boolean(entry.resolved),
-          nextReviewDate: entry.nextReviewDate,
-          createdAt: existing.data().createdAt,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
-    } else {
-      await setDoc(ref, {
-        ownerId: uid,
-        id: entry.id,
-        topicId: entry.topicId,
-        questionId: entry.questionId,
-        sourceRef: entry.sourceRef.slice(0, 200),
-        cause: entry.cause,
-        summary: entry.summary.slice(0, 1500),
-        decisiveRule: entry.decisiveRule.slice(0, 1500),
-        resolved: Boolean(entry.resolved),
-        nextReviewDate: entry.nextReviewDate,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await setDoc(ref, {
+      ownerId: uid,
+      id: entry.id,
+      topicId: entry.topicId,
+      questionId: entry.questionId,
+      sourceRef: entry.sourceRef.slice(0, 200),
+      cause: entry.cause,
+      summary: entry.summary.slice(0, 1500),
+      decisiveRule: entry.decisiveRule.slice(0, 1500),
+      resolved: Boolean(entry.resolved),
+      nextReviewDate: entry.nextReviewDate,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/errorNotebook/${entry.id}`);
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/errorNotebook/${entry.id}`);
+  }
+}
+
+export async function updateErrorResolvedDoc(
+  user: User,
+  entryId: string,
+  resolved: boolean,
+): Promise<void> {
+  const uid = user.uid;
+  try {
+    await updateDoc(doc(db, 'users', uid, 'errorNotebook', entryId), {
+      resolved: Boolean(resolved),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `users/${uid}/errorNotebook/${entryId}`);
   }
 }
 
@@ -585,7 +792,6 @@ export async function saveDoubtDoc(user: User, doubt: DoubtEntry): Promise<void>
   const uid = user.uid;
   const ref = doc(db, 'users', uid, 'doubts', doubt.id);
   try {
-    const existing = await getDoc(ref);
     await setDoc(ref, {
       ownerId: uid,
       id: doubt.id,
@@ -595,11 +801,11 @@ export async function saveDoubtDoc(user: User, doubt: DoubtEntry): Promise<void>
       sourceRef: doubt.sourceRef.slice(0, 200),
       aiExplanation: doubt.aiExplanation.slice(0, 6000),
       resolved: Boolean(doubt.resolved),
-      createdAt: existing.exists() ? existing.data().createdAt : serverTimestamp(),
+      createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `users/${uid}/doubts/${doubt.id}`);
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/doubts/${doubt.id}`);
   }
 }
 

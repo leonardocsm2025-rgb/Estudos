@@ -147,7 +147,8 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Gatekeeper bridge lesson & verification
+  // Gatekeeper bridge lesson & verification (cached per missing topics in session)
+  const [bridgeCache, setBridgeCache] = useState<Record<string, string>>({});
   const [bridgeMarkdown, setBridgeMarkdown] = useState<string | null>(null);
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
@@ -229,11 +230,15 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     }
   }, [plan?.idempotencyKey]);
 
+  const bridgeCacheKey = gatekeeper
+    ? gatekeeper.missingTopicIds.join(',') || gatekeeper.requestedTarget
+    : '';
+
   useEffect(() => {
-    setBridgeMarkdown(null);
+    setBridgeMarkdown(bridgeCacheKey ? bridgeCache[bridgeCacheKey] ?? null : null);
     setBridgeError(null);
     setVerificationAnswer('');
-  }, [gatekeeper?.requestedTarget]);
+  }, [gatekeeper?.requestedTarget, bridgeCacheKey, bridgeCache]);
 
   useEffect(() => {
     if (!running) return;
@@ -251,7 +256,12 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
   // --- VIEW 1: PREREQUISITE BLOCKER ---
   if (gatekeeper && !gatekeeper.allowed) {
-    const handleGenerateBridge = async () => {
+    const handleGenerateBridge = async (forceRegenerate = false) => {
+      if (bridgeLoading) return;
+      if (!forceRegenerate && bridgeCacheKey && bridgeCache[bridgeCacheKey]) {
+        setBridgeMarkdown(bridgeCache[bridgeCacheKey]);
+        return;
+      }
       setBridgeLoading(true);
       setBridgeError(null);
       try {
@@ -268,12 +278,14 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               gatekeeper.priorVolumePage + 3,
               driveMappings,
             ).catch(() => '');
-            pdfSliceBase64 = await slicePhysicalPagesBase64(
-              gatekeeper.priorVolumeCode,
-              gatekeeper.priorVolumePage,
-              gatekeeper.priorVolumePage + 2,
-              driveMappings,
-            );
+            if (excerptText.trim().length < 300) {
+              pdfSliceBase64 = await slicePhysicalPagesBase64(
+                gatekeeper.priorVolumeCode,
+                gatekeeper.priorVolumePage,
+                gatekeeper.priorVolumePage + 2,
+                driveMappings,
+              );
+            }
           }
         }
 
@@ -288,6 +300,9 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           pdfSliceBase64,
         });
         setBridgeMarkdown(res.lessonMarkdown);
+        if (bridgeCacheKey) {
+          setBridgeCache((prev) => ({ ...prev, [bridgeCacheKey]: res.lessonMarkdown }));
+        }
       } catch (err) {
         setBridgeError(
           err instanceof Error
@@ -351,11 +366,15 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             <button
               type="button"
               disabled={bridgeLoading}
-              onClick={handleGenerateBridge}
+              onClick={() => void handleGenerateBridge(Boolean(bridgeMarkdown))}
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4 text-[#1E3A8A]" />
-              {bridgeLoading ? 'Gerando bloco curto de base...' : 'Explicar a base em um bloco curto'}
+              {bridgeLoading
+                ? 'Gerando bloco curto de base...'
+                : bridgeMarkdown
+                  ? 'Gerar nova explicação de base'
+                  : 'Explicar a base em um bloco curto'}
             </button>
 
             <button
@@ -376,7 +395,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           {bridgeMarkdown && (
             <div className="p-5 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-2">
               <div className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
-                Bloco curto de nivelamento
+                Bloco curto de nivelamento (reaproveitado nesta sessão)
               </div>
               <div className="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[68ch]">
                 {bridgeMarkdown}
