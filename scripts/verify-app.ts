@@ -160,16 +160,16 @@ const plan55 = buildGuidedSessionPlan(zero, {
 });
 assert.equal(plan55.gatekeeper.allowed, true);
 assert.equal(plan55.plan?.readingRange?.startOriginPage, 7);
-assert.equal(plan55.plan?.readingRange?.endOriginPage, 12);
+assert.equal(plan55.plan?.readingRange?.endOriginPage, 11);
 assert.equal(plan55.plan?.readingRange?.startPhysicalPage, 1187);
-assert.equal(plan55.plan?.readingRange?.endPhysicalPage, 1192);
-assert.equal(plan55.plan?.readingRange?.minutes, 30);
-assert.equal(plan55.plan?.practicePlan?.questionsCount, 5);
-assert.equal(plan55.plan?.practicePlan?.minutes, 25);
+assert.equal(plan55.plan?.readingRange?.endPhysicalPage, 1191);
+assert.equal(plan55.plan?.readingRange?.minutes, 25);
+assert.equal(plan55.plan?.practicePlan?.questionsCount, 6);
+assert.equal(plan55.plan?.practicePlan?.minutes, 30);
 assert.equal(plan55.plan?.practicePlan?.targetPhysicalPage, 1221);
 assert.equal(plan55.plan?.practicePlan?.answersPhysicalPage, 1237);
 
-// Completing G27 pp. 7-12 + 5 questions moves cursor to M067.02 starting at p. 13 (phys 1193)
+// Completing G27 pp. 7-11 + 6 questions moves cursor to M067.02 starting at p. 12 (phys 1192)
 const close55Event = createSimpleEvent({
   idempotencyKey: 'sess_close_55_g27',
   type: 'sessao',
@@ -178,24 +178,24 @@ const close55Event = createSimpleEvent({
   frontId: 'direito_trabalho',
   topicIds: ['M067.01'],
   materialCode: 'G27',
-  originPage: 12,
-  physicalPage: 1192,
+  originPage: 11,
+  physicalPage: 1191,
   partial: false,
   netMinutes: 55,
-  correctCount: 5,
-  totalAttempted: 5,
+  correctCount: 6,
+  totalAttempted: 6,
   confidence: 'seguro',
-  summary: 'G27 pp. 7-12 + 5 questões',
+  summary: 'G27 pp. 7-11 + 6 questões',
   payload: {
-    nextOriginPage: 13,
-    nextPhysicalPage: 1193,
+    nextOriginPage: 12,
+    nextPhysicalPage: 1192,
     completedReadingMilestone: false,
   },
 });
 const afterClose55 = applyDiaryEvent(zero, close55Event).nextState;
 assert.equal(afterClose55.frontCursors.direito_trabalho.currentTopicId, 'M067.02');
-assert.equal(afterClose55.frontCursors.direito_trabalho.resumeOriginPage, 13);
-assert.equal(afterClose55.frontCursors.direito_trabalho.resumePhysicalPage, 1193);
+assert.equal(afterClose55.frontCursors.direito_trabalho.resumeOriginPage, 12);
+assert.equal(afterClose55.frontCursors.direito_trabalho.resumePhysicalPage, 1192);
 assert.equal(afterClose55.cycleTurnIndex, 1);
 
 // Preparatory reading-only mode in G14 (Definição de Texto runs pp. 6-16 = 11 pages = 55 min)

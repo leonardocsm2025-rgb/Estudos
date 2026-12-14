@@ -462,20 +462,19 @@ export function buildGuidedSessionPlan(
         (s) => !/quest[õo]es|refer[eê]ncias|gloss[aá]rio|anexo/i.test(s.title),
       );
       const nextSection = sections.find((s) => s.startPage > effectiveOriginPage);
-      const pagesToFinishSection = nextSection
-        ? Math.max(1, nextSection.startPage - effectiveOriginPage)
-        : pagesLeftInTheory;
+      const sectionEndPage = nextSection ? nextSection.startPage - 1 : theoryEndOriginPage;
+      const pagesToFinishSection = Math.max(1, sectionEndPage - effectiveOriginPage + 1);
+      const canFinishSection = totalFiveMinUnits >= pagesToFinishSection + 3;
 
-      // Determine whether this topic/section needs preparatory reading only before questions
+      // Ensure the chapter or section is studied in its entirety before practice questions are introduced
       const needsPreparatoryReading =
+        !canFinishSection ||
         (totalFiveMinUnits < 5 && pagesLeftInTheory >= totalFiveMinUnits) ||
-        (pagesToFinishSection >= 7 &&
-          pagesToFinishSection >= totalFiveMinUnits - 2 &&
-          pagesLeftInTheory >= totalFiveMinUnits);
+        (pagesToFinishSection >= 4 && pagesLeftInTheory >= totalFiveMinUnits);
 
       if (needsPreparatoryReading) {
         sessionMode = 'leitura_preparatoria';
-        const pagesToRead = Math.min(pagesLeftInTheory, totalFiveMinUnits);
+        const pagesToRead = Math.min(pagesLeftInTheory, Math.min(pagesToFinishSection, totalFiveMinUnits));
         const readingMinutes = pagesToRead * MINUTES_PER_PAGE + remainderBuffer;
         const endOriginPage = effectiveOriginPage + pagesToRead - 1;
         const startPhysicalPage = calculatePhysicalPage(mat.code, effectiveOriginPage);
@@ -497,11 +496,11 @@ export function buildGuidedSessionPlan(
             effectiveOriginPage,
             startPhysicalPage,
           ),
-          rationaleText: `Leitura preparatória de base (${pagesToRead} págs × 5 min = ${readingMinutes} min). O trecho teórico exige leitura contínua antes de abrir a bateria de questões.`,
+          rationaleText: `Leitura integral de base (${pagesToRead} págs × 5 min = ${readingMinutes} min). O conteúdo do capítulo/parte deve ser estudado em sua totalidade antes de iniciar a bateria de questões.`,
         };
 
         const leftoverUnits = Math.max(0, totalFiveMinUnits - pagesToRead);
-        if (leftoverUnits >= 3) {
+        if (canFinishSection && leftoverUnits >= 3) {
           const pMinutes = leftoverUnits * MINUTES_PER_QUESTION;
           sessionMode = 'revisao_leitura_questoes';
           practicePlan = {
@@ -519,7 +518,7 @@ export function buildGuidedSessionPlan(
             targetOriginPage: mat.practiceStartOriginPage,
             targetPhysicalPage: mat.practiceStartVolumePage,
             answersPhysicalPage: mat.answersStartVolumePage,
-            reasonIfSkipped: `Trecho em construção teórica (${sectionTitle}): dedicamos ${readingMinutes} min à leitura até a p. ${endOriginPage} para formar base sólida antes de resolver questões.`,
+            reasonIfSkipped: `Estudo integral da teoria (${sectionTitle}): dedicamos ${readingMinutes} min à leitura até a p. ${endOriginPage} para absorver todo o capítulo antes de resolver as questões.`,
           };
         }
       } else {

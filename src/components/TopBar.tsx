@@ -60,7 +60,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
           <div>
             <div className="font-serif text-lg font-semibold tracking-tight text-[#111827] leading-none">
-              Estudos TRT 4.0
+              Estudos TRT 4.1
             </div>
             <div className="text-[11px] text-[#6B7280] mt-0.5 whitespace-nowrap">
               TRT-MG · TJAA 2022
