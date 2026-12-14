@@ -1,4 +1,10 @@
-import { CANONICAL_TOPICS, TOPIC_BY_ID, TOPICS_BY_FRONT_ORDERED } from '../data/canonicalRegistry';
+import {
+  CANONICAL_TOPICS,
+  MATERIAL_BY_CODE,
+  TOPIC_BY_ID,
+  TOPICS_BY_FRONT_ORDERED,
+  calculatePhysicalPage,
+} from '../data/canonicalRegistry';
 import {
   ALL_FRONT_IDS,
   DEFAULT_FIVE_FRONTS,
@@ -16,7 +22,11 @@ import type {
   TopicProgress,
   UserStudyState,
 } from '../types/study';
-import { buildCycleForActiveFronts } from './autopilot';
+import {
+  buildCycleForActiveFronts,
+  getTheoryEndOriginPage,
+  resolveMaterialCodeForTopic,
+} from './autopilot';
 import {
   applyReviewOutcome,
   computeTopicRetained,
@@ -80,18 +90,45 @@ export function createZeroState(mode: 'real' | 'demo' = 'real'): UserStudyState 
 function advanceCursorToNextTopic(
   cursor: FrontCursor,
   completedTopicId: string,
+  options?: {
+    lastMaterialCode?: string | null;
+    nextOriginPage?: number | null;
+    nextPhysicalPage?: number | null;
+  },
 ): FrontCursor {
   const ordered = TOPICS_BY_FRONT_ORDERED[cursor.frontId] ?? [];
   const idx = ordered.findIndex((r) => r.id === completedTopicId);
   const nextRow = idx >= 0 && idx + 1 < ordered.length ? ordered[idx + 1] : ordered[idx] ?? ordered[0];
+  const nextTopic = nextRow ? TOPIC_BY_ID[nextRow.id] : undefined;
+  const nextMatCode = nextTopic
+    ? resolveMaterialCodeForTopic(nextTopic, cursor.frontId)
+    : options?.lastMaterialCode ?? cursor.lastMaterialCode;
+
+  const sameMaterial =
+    Boolean(options?.lastMaterialCode) &&
+    Boolean(nextMatCode) &&
+    options?.lastMaterialCode === nextMatCode;
+
+  const mat = nextMatCode ? MATERIAL_BY_CODE[nextMatCode] : undefined;
+  const withinTheoryBounds =
+    sameMaterial &&
+    typeof options?.nextOriginPage === 'number' &&
+    (!mat || options.nextOriginPage <= getTheoryEndOriginPage(mat));
+
   return {
     ...cursor,
     currentTopicId: nextRow?.id ?? cursor.currentTopicId,
-    resumeOriginPage: null,
-    resumePhysicalPage: null,
+    lastMaterialCode: nextMatCode ?? cursor.lastMaterialCode,
+    resumeOriginPage: withinTheoryBounds ? options!.nextOriginPage! : null,
+    resumePhysicalPage: withinTheoryBounds
+      ? options!.nextPhysicalPage ??
+        (nextMatCode ? calculatePhysicalPage(nextMatCode, options!.nextOriginPage!) : null)
+      : null,
     resumeVideoCode: null,
     resumeVideoMinute: null,
-    resumeNote: null,
+    resumeNote: withinTheoryBounds
+      ? `Continuação em ${nextMatCode} a partir da p. ${options!.nextOriginPage}`
+      : null,
   };
 }
 
@@ -139,6 +176,12 @@ export function applyDiaryEvent(
   let nextCycleTurnIndex = state.cycleTurnIndex;
 
   const isPartial = Boolean(event.partial);
+  const payload = (event.payload ?? {}) as {
+    nextOriginPage?: number | null;
+    nextPhysicalPage?: number | null;
+    completedReadingMilestone?: boolean;
+  };
+  const completedReadingMilestone = Boolean(payload.completedReadingMilestone);
 
   for (const topicId of event.topicIds) {
     if (!TOPIC_BY_ID[topicId]) continue;
@@ -154,12 +197,14 @@ export function applyDiaryEvent(
         prev.theoryStudied ||
         (event.type === 'sessao' && !isPartial) ||
         event.type === 'verificacao',
-      theoryPartialPage: isPartial
-        ? event.originPage ?? prev.theoryPartialPage
-        : null,
-      theoryPartialMinute: isPartial
-        ? event.netMinutes ?? prev.theoryPartialMinute
-        : null,
+      theoryPartialPage:
+        isPartial && !completedReadingMilestone
+          ? event.originPage ?? prev.theoryPartialPage
+          : null,
+      theoryPartialMinute:
+        isPartial && !completedReadingMilestone
+          ? event.netMinutes ?? prev.theoryPartialMinute
+          : null,
       lastMaterialCode: event.materialCode ?? prev.lastMaterialCode,
       lastOriginPage: event.originPage ?? prev.lastOriginPage,
       lastPhysicalPage: event.physicalPage ?? prev.lastPhysicalPage,
@@ -206,22 +251,41 @@ export function applyDiaryEvent(
     const currentCursor = nextFrontCursors[event.frontId];
     const primaryTopicId = event.topicIds[0] ?? currentCursor.currentTopicId;
     if (event.type === 'sessao') {
+      const matCode = event.materialCode ?? currentCursor.lastMaterialCode;
+      const explicitNextOrigin =
+        typeof payload.nextOriginPage === 'number' ? payload.nextOriginPage : null;
+      const explicitNextPhysical =
+        typeof payload.nextPhysicalPage === 'number'
+          ? payload.nextPhysicalPage
+          : matCode && explicitNextOrigin
+            ? calculatePhysicalPage(matCode, explicitNextOrigin)
+            : null;
+
       if (isPartial) {
         nextFrontCursors[event.frontId] = {
           ...currentCursor,
           currentTopicId: primaryTopicId,
-          lastMaterialCode: event.materialCode ?? currentCursor.lastMaterialCode,
-          resumeOriginPage: event.originPage ?? currentCursor.resumeOriginPage,
-          resumePhysicalPage: event.physicalPage ?? currentCursor.resumePhysicalPage,
+          lastMaterialCode: matCode,
+          resumeOriginPage: explicitNextOrigin ?? event.originPage ?? currentCursor.resumeOriginPage,
+          resumePhysicalPage:
+            explicitNextPhysical ?? event.physicalPage ?? currentCursor.resumePhysicalPage,
           resumeNote: event.resumeMarker ?? event.summary,
         };
+        if (completedReadingMilestone) {
+          nextCycleTurnIndex = (state.cycleTurnIndex + 1) % Math.max(1, state.cycleOrder.length);
+        }
       } else {
         nextFrontCursors[event.frontId] = advanceCursorToNextTopic(
           {
             ...currentCursor,
-            lastMaterialCode: event.materialCode ?? currentCursor.lastMaterialCode,
+            lastMaterialCode: matCode,
           },
           primaryTopicId,
+          {
+            lastMaterialCode: matCode,
+            nextOriginPage: explicitNextOrigin,
+            nextPhysicalPage: explicitNextPhysical,
+          },
         );
         nextCycleTurnIndex = (state.cycleTurnIndex + 1) % Math.max(1, state.cycleOrder.length);
       }

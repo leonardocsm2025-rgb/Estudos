@@ -149,4 +149,61 @@ const annulled = CADERNO_101.filter((i) => i.isAnnulled).map((i) => i.itemNumber
 assert.deepEqual(annulled, [23, 41, 42, 45, 58, 59]);
 assert.equal(CADERNO_101.filter((i) => !i.isAnnulled).length, 54);
 
+console.log('8) Verificando orçamento 5 min/pág + 5 min/questão, leitura preparatória e avanço de página...');
+const plan55 = buildGuidedSessionPlan(zero, {
+  command: 'Continuar. Tenho 55 minutos',
+});
+assert.equal(plan55.gatekeeper.allowed, true);
+assert.equal(plan55.plan?.readingRange?.startOriginPage, 7);
+assert.equal(plan55.plan?.readingRange?.endOriginPage, 12);
+assert.equal(plan55.plan?.readingRange?.startPhysicalPage, 1187);
+assert.equal(plan55.plan?.readingRange?.endPhysicalPage, 1192);
+assert.equal(plan55.plan?.readingRange?.minutes, 30);
+assert.equal(plan55.plan?.practicePlan?.questionsCount, 5);
+assert.equal(plan55.plan?.practicePlan?.minutes, 25);
+assert.equal(plan55.plan?.practicePlan?.targetPhysicalPage, 1221);
+assert.equal(plan55.plan?.practicePlan?.answersPhysicalPage, 1237);
+
+// Completing G27 pp. 7-12 + 5 questions moves cursor to M067.02 starting at p. 13 (phys 1193)
+const close55Event = createSimpleEvent({
+  idempotencyKey: 'sess_close_55_g27',
+  type: 'sessao',
+  occurredAt: '2026-12-14T14:00:00.000Z',
+  origin: 'sessao_guiada',
+  frontId: 'direito_trabalho',
+  topicIds: ['M067.01'],
+  materialCode: 'G27',
+  originPage: 12,
+  physicalPage: 1192,
+  partial: false,
+  netMinutes: 55,
+  correctCount: 5,
+  totalAttempted: 5,
+  confidence: 'seguro',
+  summary: 'G27 pp. 7-12 + 5 questões',
+  payload: {
+    nextOriginPage: 13,
+    nextPhysicalPage: 1193,
+    completedReadingMilestone: false,
+  },
+});
+const afterClose55 = applyDiaryEvent(zero, close55Event).nextState;
+assert.equal(afterClose55.frontCursors.direito_trabalho.currentTopicId, 'M067.02');
+assert.equal(afterClose55.frontCursors.direito_trabalho.resumeOriginPage, 13);
+assert.equal(afterClose55.frontCursors.direito_trabalho.resumePhysicalPage, 1193);
+assert.equal(afterClose55.cycleTurnIndex, 1);
+
+// Preparatory reading-only mode in G14 (Definição de Texto runs pp. 6-16 = 11 pages = 55 min)
+const prepLp = buildGuidedSessionPlan(zero, {
+  command: 'Estudar Português por 55 minutos',
+  requestedFrontId: 'lingua_portuguesa',
+});
+assert.equal(prepLp.gatekeeper.allowed, true);
+assert.equal(prepLp.plan?.sessionMode, 'leitura_preparatoria');
+assert.equal(prepLp.plan?.readingRange?.startOriginPage, 6);
+assert.equal(prepLp.plan?.readingRange?.endOriginPage, 16);
+assert.equal(prepLp.plan?.readingRange?.minutes, 55);
+assert.equal(prepLp.plan?.practicePlan?.questionsCount, 0);
+
 console.log('TODOS OS TESTES DE MOTOR E REGRAS PASSARAM COM SUCESSO.');
+

@@ -34,7 +34,7 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
   onNavigate,
   onAuthorizeDrive,
 }) => {
-  const [commandInput, setCommandInput] = useState('Continuar. Tenho 45 minutos');
+  const [commandInput, setCommandInput] = useState('Continuar. Tenho 55 minutos');
   const metrics = computeConsolidatedMetrics(state);
   const reviewQueue = getGuidedReviewQueue(state);
   const nextFront = getNextEligibleFront(state);
@@ -42,12 +42,13 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
   const nextCursor = state.frontCursors[nextFront];
   const hasAnyPartial = state.activeFronts.some((f) => {
     const c = state.frontCursors[f];
-    return Boolean(c && (c.resumeOriginPage !== null || c.resumeNote));
+    const prog = c ? state.topicProgress[c.currentTopicId] : undefined;
+    return Boolean(prog && prog.theoryPartialPage !== null);
   });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onStartCommand(commandInput.trim() || 'Continuar. Tenho 45 minutos');
+    onStartCommand(commandInput.trim() || 'Continuar. Tenho 55 minutos');
   };
 
   return (
@@ -97,9 +98,9 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="text-[#6B7280] mr-1">Atalhos rápidos:</span>
           {[
-            { label: 'Continuar (45 min)', cmd: 'Continuar. Tenho 45 minutos' },
+            { label: 'Sessão padrão (55 min)', cmd: 'Continuar. Tenho 55 minutos' },
+            { label: 'Sessão média (45 min)', cmd: 'Continuar. Tenho 45 minutos' },
             { label: 'Sessão curta (25 min)', cmd: 'Continuar. Tenho 25 minutos' },
-            { label: 'Bloco rápido (10 min)', cmd: 'Continuar. Tenho 10 minutos' },
             { label: 'Testar bloqueio G28 p. 43', cmd: 'Quero ir direto à p. 43 de G28' },
           ].map((preset) => (
             <button
@@ -196,7 +197,7 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
               </div>
               <p className="text-xs text-[#4B5563] leading-relaxed">
                 {nextCursor.resumeNote
-                  ? `Parada parcial salva: ${nextCursor.resumeNote}`
+                  ? `Próximo ponto salvo: ${nextCursor.resumeNote}`
                   : nextFrontMeta.entrySummary}
               </p>
               <p className="text-xs text-[#6B7280] font-mono">
@@ -206,12 +207,12 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    onStartCommand('Continuar. Tenho 45 minutos', nextFront)
+                    onStartCommand(commandInput.trim() || 'Continuar. Tenho 55 minutos', nextFront)
                   }
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554]"
                 >
                   <span>
-                    {nextCursor.resumeNote ? 'Retomar de onde parei' : 'Abrir esta frente agora'}
+                    {nextCursor.resumeNote ? 'Continuar deste ponto' : 'Abrir esta frente agora'}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
@@ -250,7 +251,7 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          onStartCommand('Continuar. Tenho 45 minutos', fid)
+                          onStartCommand(commandInput.trim() || 'Continuar. Tenho 55 minutos', fid)
                         }
                         className="px-3 py-1.5 rounded border border-[#E5E7EB] text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] self-start sm:self-auto shrink-0"
                       >

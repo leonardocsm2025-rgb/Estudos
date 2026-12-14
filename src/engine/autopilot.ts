@@ -3,6 +3,7 @@ import {
   CANONICAL_TOPICS,
   GROUP_BY_CODE,
   MATERIAL_BY_CODE,
+  MATERIALS_CATALOG,
   QUESTIONS_BY_GROUP,
   TOPIC_BY_ID,
   TOPICS_BY_FRONT_ORDERED,
@@ -18,13 +19,21 @@ import type {
   ActiveSessionPlan,
   FrontId,
   GatekeeperResult,
+  MaterialItem,
   QuestionRecord,
+  SessionExecutionMode,
+  SessionPracticePlan,
+  SessionReadingRange,
   StudyFormat,
   SyllabusTopic,
   UserStudyState,
 } from '../types/study';
 import { validatePrerequisiteGate } from './gatekeeper';
 import { getGuidedReviewQueue, getTodaySaoPaulo } from './spacedRepetition';
+
+export const MINUTES_PER_PAGE = 5;
+export const MINUTES_PER_QUESTION = 5;
+export const MINUTES_PER_REVIEW = 5;
 
 export interface ParsedCommandResult {
   minutes: number;
@@ -52,7 +61,7 @@ export function parseCommandDeterministic(
   const minMatch = cleaned.match(/(\d{1,3})\s*(?:min|minutos?|m\b)/i);
   const hourMatch = cleaned.match(/(\d{1,2})\s*(?:h|horas?)/i);
 
-  let minutes = 45;
+  let minutes = 55;
   if (minMatch) {
     minutes = Math.max(5, Math.min(240, Number(minMatch[1])));
   } else if (hourMatch) {
@@ -93,7 +102,6 @@ export function buildCycleForActiveFronts(activeFronts: FrontId[]): FrontId[] {
   const activeSet = new Set(activeFronts);
   const filtered = STANDARD_TWENTY_ROTATION.filter((f) => activeSet.has(f));
   if (filtered.length > 0) {
-    // Ensure every active front appears at least once
     for (const f of activeFronts) {
       if (!filtered.includes(f)) filtered.push(f);
     }
@@ -112,10 +120,14 @@ export function getNextEligibleFront(
     return state.activeFronts[0] ?? 'direito_trabalho';
   }
 
-  // Prioritize any front that has a partial unfinished session waiting to be resumed
+  // Prioritize only fronts that have an interrupted partial session (theoryPartialPage !== null)
   for (const f of active) {
     const cursor = state.frontCursors[f];
-    if (cursor && (cursor.resumeOriginPage !== null || cursor.resumeVideoMinute !== null || cursor.resumeNote)) {
+    const currentProg = cursor ? state.topicProgress[cursor.currentTopicId] : undefined;
+    if (
+      cursor &&
+      ((currentProg && currentProg.theoryPartialPage !== null) || cursor.resumeVideoMinute !== null)
+    ) {
       return f;
     }
   }
@@ -128,6 +140,112 @@ export function getNextEligibleFront(
     }
   }
   return active[0];
+}
+
+export interface MaterialSectionItem {
+  title: string;
+  startPage: number;
+}
+
+export function parseMaterialSections(mat: MaterialItem): MaterialSectionItem[] {
+  if (!mat.summary) return [];
+  const parts = mat.summary
+    .split('·')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const items: MaterialSectionItem[] = [];
+  for (const part of parts) {
+    const match = part.match(/^(.*?)\s*\((\d{1,4})\)\.?$/);
+    if (match) {
+      const title = match[1].trim();
+      const startPage = Number(match[2]);
+      if (title && Number.isFinite(startPage) && startPage >= 1) {
+        items.push({ title, startPage });
+      }
+    }
+  }
+  return items.sort((a, b) => a.startPage - b.startPage);
+}
+
+export function getTheoryEndOriginPage(mat: MaterialItem): number {
+  if (mat.practiceStartOriginPage && mat.practiceStartOriginPage > 1) {
+    return mat.practiceStartOriginPage - 1;
+  }
+  const sections = parseMaterialSections(mat);
+  const qSection = sections.find((s) => /quest[õo]es|lista de quest[õo]es/i.test(s.title));
+  if (qSection && qSection.startPage > 1) {
+    return qSection.startPage - 1;
+  }
+  return mat.originEndPage;
+}
+
+function describeSectionsInRange(
+  mat: MaterialItem,
+  startOriginPage: number,
+  endOriginPage: number,
+): string {
+  const sections = parseMaterialSections(mat).filter(
+    (s) => !/quest[õo]es|refer[eê]ncias|gloss[aá]rio|anexo/i.test(s.title),
+  );
+  if (sections.length === 0) return mat.title;
+
+  const overlapping: string[] = [];
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const nextStart = sections[i + 1]?.startPage ?? getTheoryEndOriginPage(mat) + 1;
+    const secEnd = Math.max(sec.startPage, nextStart - 1);
+    if (sec.startPage <= endOriginPage && secEnd >= startOriginPage) {
+      // Avoid duplicating pure cover title when a numbered subheading already matches
+      const isGenericCover = i === 0 && sections.length > 1 && sections[1].startPage === sec.startPage;
+      if (!isGenericCover) {
+        overlapping.push(sec.title);
+      }
+    }
+  }
+
+  if (overlapping.length === 0) return mat.title;
+  if (overlapping.length <= 3) return overlapping.join(' · ');
+  return `${overlapping[0]} ... ${overlapping[overlapping.length - 1]}`;
+}
+
+function buildPhysicalExplanation(
+  mat: MaterialItem,
+  startOriginPage: number,
+  startPhysicalPage: number | null,
+): string {
+  const offset = mat.volumeStartPage - mat.originStartPage;
+  if (offset > 0 && startPhysicalPage !== null) {
+    const prePages = Math.max(0, startOriginPage - 1);
+    if (prePages > 0) {
+      return `No PDF unificado Vol. ${mat.volumeNumber}, a apostila ${mat.code} começa na p. física ${mat.volumeStartPage} (pp. 1–${prePages} são capa/sumário ou trecho anterior; por isso p. ${startOriginPage} = p. física ${startPhysicalPage}).`;
+    }
+    return `No PDF unificado Vol. ${mat.volumeNumber}, a apostila ${mat.code} começa na p. física ${mat.volumeStartPage} (p. ${startOriginPage} da apostila = p. física ${startPhysicalPage}).`;
+  }
+  return `No Vol. ${mat.volumeNumber}, a p. ${startOriginPage} da apostila corresponde à p. física ${startPhysicalPage ?? startOriginPage}.`;
+}
+
+export function resolveMaterialCodeForTopic(
+  topic: SyllabusTopic,
+  frontId: FrontId,
+): string | null {
+  const frontMeta = FRONT_METADATA[frontId];
+  if (frontId === 'nocoes_informatica' && (topic.groupCode === 'M015' || /H06/i.test(topic.localizacao || ''))) {
+    return 'H06';
+  }
+  const locMatch = (topic.localizacao || '').match(/\b([GSH]\d{2})\b/i);
+  if (locMatch) return locMatch[1].toUpperCase();
+
+  const group = GROUP_BY_CODE[topic.groupCode];
+  const routeText = `${group?.rotaEstudo ?? ''} ${group?.pdfApoio ?? ''} ${group?.cobertura ?? ''}`;
+  const routeMatch = routeText.match(/\b([GSH]\d{2})\b/i);
+  if (routeMatch) return routeMatch[1].toUpperCase();
+
+  const catalogMat =
+    MATERIALS_CATALOG.find((m) => m.groups.includes(topic.groupCode) && m.type === 'gran_pdf') ??
+    MATERIALS_CATALOG.find((m) => m.groups.includes(topic.groupCode));
+  if (catalogMat) return catalogMat.code;
+
+  return frontMeta.entryMaterialCode.startsWith('V') ? null : frontMeta.entryMaterialCode;
 }
 
 function resolveMaterialForTopic(
@@ -160,16 +278,18 @@ function resolveMaterialForTopic(
 
   const matMatch = loc.match(/\b([GSH]\d{2})\b(?:\s*p\.?\s*(\d{1,4}))?/i);
   const videoMatch = loc.match(/\b(V\d{3})\b/i);
-  const matCode = matMatch ? matMatch[1].toUpperCase() : frontMeta.entryMaterialCode;
-  const mat = MATERIAL_BY_CODE[matCode];
+  const resolvedCode = matMatch
+    ? matMatch[1].toUpperCase()
+    : resolveMaterialCodeForTopic(topic, frontId) ?? frontMeta.entryMaterialCode;
+  const mat = MATERIAL_BY_CODE[resolvedCode];
 
+  const firstContentSection = mat ? parseMaterialSections(mat)[0] : undefined;
   const originPage = matMatch?.[2]
     ? Number(matMatch[2])
-    : matCode === frontMeta.entryMaterialCode && frontMeta.entryOriginPage
+    : resolvedCode === frontMeta.entryMaterialCode && frontMeta.entryOriginPage
       ? frontMeta.entryOriginPage
-      : mat
-        ? mat.originStartPage
-        : frontMeta.entryOriginPage;
+      : firstContentSection?.startPage ?? (mat ? mat.originStartPage : frontMeta.entryOriginPage);
+
   const physicalPage =
     mat && originPage
       ? calculatePhysicalPage(mat.code, originPage)
@@ -183,14 +303,14 @@ function resolveMaterialForTopic(
 
   const sourceLabel =
     format === 'video' && fallbackVideo
-      ? `${fallbackVideo} (vídeo-aula para ${topic.id}) · Apoio em PDF: ${matCode}${originPage ? ` p. ${originPage} (p. física ${physicalPage ?? '—'})` : ''}`
+      ? `${fallbackVideo} (vídeo-aula para ${topic.id}) · Apoio em PDF: ${resolvedCode}${originPage ? ` p. ${originPage} (p. física ${physicalPage ?? '—'})` : ''}`
       : mat
         ? `${mat.code} (${mat.title}, Vol. ${volumeCode}) · ${originPage ? `p. ${originPage} da parte (p. física ${physicalPage ?? '—'})` : `pp. físicas ${mat.volumeStartPage}–${mat.volumeEndPage}`}`
         : frontMeta.entrySourceDetail;
 
   return {
     sourceLabel,
-    materialCode: mat?.code ?? (matCode.startsWith('V') ? null : matCode),
+    materialCode: mat?.code ?? (resolvedCode.startsWith('V') ? null : resolvedCode),
     volumeCode,
     originPage,
     physicalPage,
@@ -247,52 +367,234 @@ export function buildGuidedSessionPlan(
 
   const todayStr = getTodaySaoPaulo();
   const reviewQueue = getGuidedReviewQueue(state, todayStr);
-  const maxReviewSlots = requestedMinutes >= 30 ? 3 : requestedMinutes >= 15 ? 1 : 0;
+  const maxReviewSlots =
+    requestedMinutes >= 15 && reviewQueue.allDue.length > 0
+      ? Math.min(
+          3,
+          reviewQueue.allDue.length,
+          Math.max(1, Math.floor((requestedMinutes * 0.3) / MINUTES_PER_REVIEW)),
+        )
+      : 0;
   const dueReviewsIncluded = reviewQueue.allDue.slice(0, maxReviewSlots);
-  const reviewMinutes = dueReviewsIncluded.length > 0
-    ? Math.max(5, Math.round(requestedMinutes * 0.2))
-    : 0;
+  const reviewBudgetMinutes = dueReviewsIncluded.length * MINUTES_PER_REVIEW;
 
+  const currentTopicProg = state.topicProgress[topic.id];
   const isPartialResume = Boolean(
-    cursor &&
-      (cursor.resumeOriginPage !== null ||
-        cursor.resumeVideoMinute !== null ||
-        cursor.resumeNote),
+    currentTopicProg?.theoryPartialPage !== null && currentTopicProg?.theoryPartialPage !== undefined,
   );
 
   const format = cursor?.preferredFormat ?? 'pdf';
   const resolved = resolveMaterialForTopic(topic, frontId, format);
-  const effectiveOriginPage = cursor?.resumeOriginPage ?? resolved.originPage;
-  const effectivePhysicalPage =
-    cursor?.resumePhysicalPage ??
-    (resolved.materialCode && effectiveOriginPage
-      ? calculatePhysicalPage(resolved.materialCode, effectiveOriginPage)
-      : resolved.physicalPage);
+  const activeMatCode = resolved.materialCode ?? cursor?.lastMaterialCode ?? null;
+  const mat = activeMatCode ? MATERIAL_BY_CODE[activeMatCode] : undefined;
 
-  const practiceMinutes = requestedMinutes >= 25 ? Math.max(8, Math.round(requestedMinutes * 0.25)) : 0;
-  const coreMinutes = Math.max(5, requestedMinutes - reviewMinutes - practiceMinutes);
-  const recommendedQuestions = selectRecommendedQuestions(topic.groupCode, 5);
+  const canReuseCursorPage =
+    cursor?.resumeOriginPage !== null &&
+    cursor?.resumeOriginPage !== undefined &&
+    (!cursor.lastMaterialCode || !activeMatCode || cursor.lastMaterialCode === activeMatCode);
+
+  const effectiveOriginPage = canReuseCursorPage
+    ? cursor!.resumeOriginPage!
+    : resolved.originPage;
+
+  const effectivePhysicalPage =
+    mat && effectiveOriginPage
+      ? calculatePhysicalPage(mat.code, effectiveOriginPage)
+      : canReuseCursorPage && cursor?.resumePhysicalPage
+        ? cursor.resumePhysicalPage
+        : resolved.physicalPage;
+
+  const remainingMinutes = Math.max(5, requestedMinutes - reviewBudgetMinutes);
+  const totalFiveMinUnits = Math.max(1, Math.floor(remainingMinutes / 5));
+  const remainderBuffer = Math.max(0, remainingMinutes - totalFiveMinUnits * 5);
+
+  let sessionMode: SessionExecutionMode = 'revisao_leitura_questoes';
+  let readingRange: SessionReadingRange | null = null;
+  let practicePlan: SessionPracticePlan | null = null;
+
+  if (format !== 'video' && mat && effectiveOriginPage !== null) {
+    const theoryEndOriginPage = getTheoryEndOriginPage(mat);
+    const alreadyReadAllTheory =
+      Boolean(currentTopicProg?.theoryStudied) || effectiveOriginPage > theoryEndOriginPage;
+
+    if (alreadyReadAllTheory) {
+      sessionMode = 'revisao_e_pratica';
+      const questionsCount = Math.max(1, totalFiveMinUnits);
+      practicePlan = {
+        questionsCount,
+        minutes: remainingMinutes,
+        targetOriginPage: mat.practiceStartOriginPage,
+        targetPhysicalPage: mat.practiceStartVolumePage,
+        answersPhysicalPage: mat.answersStartVolumePage,
+        reasonIfSkipped: null,
+      };
+    } else {
+      const pagesLeftInTheory = Math.max(1, theoryEndOriginPage - effectiveOriginPage + 1);
+      const sections = parseMaterialSections(mat).filter(
+        (s) => !/quest[õo]es|refer[eê]ncias|gloss[aá]rio|anexo/i.test(s.title),
+      );
+      const nextSection = sections.find((s) => s.startPage > effectiveOriginPage);
+      const pagesToFinishSection = nextSection
+        ? Math.max(1, nextSection.startPage - effectiveOriginPage)
+        : pagesLeftInTheory;
+
+      // Determine whether this topic/section needs preparatory reading only before questions
+      const needsPreparatoryReading =
+        (totalFiveMinUnits < 5 && pagesLeftInTheory >= totalFiveMinUnits) ||
+        (pagesToFinishSection >= 7 &&
+          pagesToFinishSection >= totalFiveMinUnits - 2 &&
+          pagesLeftInTheory >= totalFiveMinUnits);
+
+      if (needsPreparatoryReading) {
+        sessionMode = 'leitura_preparatoria';
+        const pagesToRead = Math.min(pagesLeftInTheory, totalFiveMinUnits);
+        const readingMinutes = pagesToRead * MINUTES_PER_PAGE + remainderBuffer;
+        const endOriginPage = effectiveOriginPage + pagesToRead - 1;
+        const startPhysicalPage = calculatePhysicalPage(mat.code, effectiveOriginPage);
+        const endPhysicalPage = calculatePhysicalPage(mat.code, endOriginPage);
+        const sectionTitle = describeSectionsInRange(mat, effectiveOriginPage, endOriginPage);
+
+        readingRange = {
+          startOriginPage: effectiveOriginPage,
+          endOriginPage,
+          startPhysicalPage,
+          endPhysicalPage,
+          pagesCount: pagesToRead,
+          minutes: readingMinutes,
+          sectionTitle,
+          materialTotalOriginPages: mat.originEndPage,
+          theoryEndOriginPage,
+          physicalExplanation: buildPhysicalExplanation(
+            mat,
+            effectiveOriginPage,
+            startPhysicalPage,
+          ),
+          rationaleText: `Leitura preparatória de base (${pagesToRead} págs × 5 min = ${readingMinutes} min). O trecho teórico exige leitura contínua antes de abrir a bateria de questões.`,
+        };
+
+        const leftoverUnits = Math.max(0, totalFiveMinUnits - pagesToRead);
+        if (leftoverUnits >= 3) {
+          const pMinutes = leftoverUnits * MINUTES_PER_QUESTION;
+          sessionMode = 'revisao_leitura_questoes';
+          practicePlan = {
+            questionsCount: leftoverUnits,
+            minutes: pMinutes,
+            targetOriginPage: mat.practiceStartOriginPage,
+            targetPhysicalPage: mat.practiceStartVolumePage,
+            answersPhysicalPage: mat.answersStartVolumePage,
+            reasonIfSkipped: null,
+          };
+        } else {
+          practicePlan = {
+            questionsCount: 0,
+            minutes: 0,
+            targetOriginPage: mat.practiceStartOriginPage,
+            targetPhysicalPage: mat.practiceStartVolumePage,
+            answersPhysicalPage: mat.answersStartVolumePage,
+            reasonIfSkipped: `Trecho em construção teórica (${sectionTitle}): dedicamos ${readingMinutes} min à leitura até a p. ${endOriginPage} para formar base sólida antes de resolver questões.`,
+          };
+        }
+      } else {
+        sessionMode = 'revisao_leitura_questoes';
+        const idealPracticeUnits = Math.max(
+          3,
+          Math.min(6, Math.round(totalFiveMinUnits * 0.45)),
+        );
+        const maxReadingUnits = Math.max(1, totalFiveMinUnits - idealPracticeUnits);
+        const pagesToRead = Math.min(pagesLeftInTheory, maxReadingUnits);
+        const readingMinutes = pagesToRead * MINUTES_PER_PAGE + remainderBuffer;
+        const practiceMinutes = Math.max(0, remainingMinutes - readingMinutes);
+        const questionsCount = Math.floor(practiceMinutes / MINUTES_PER_QUESTION);
+        const endOriginPage = effectiveOriginPage + pagesToRead - 1;
+        const startPhysicalPage = calculatePhysicalPage(mat.code, effectiveOriginPage);
+        const endPhysicalPage = calculatePhysicalPage(mat.code, endOriginPage);
+        const sectionTitle = describeSectionsInRange(mat, effectiveOriginPage, endOriginPage);
+
+        readingRange = {
+          startOriginPage: effectiveOriginPage,
+          endOriginPage,
+          startPhysicalPage,
+          endPhysicalPage,
+          pagesCount: pagesToRead,
+          minutes: readingMinutes,
+          sectionTitle,
+          materialTotalOriginPages: mat.originEndPage,
+          theoryEndOriginPage,
+          physicalExplanation: buildPhysicalExplanation(
+            mat,
+            effectiveOriginPage,
+            startPhysicalPage,
+          ),
+          rationaleText: `${pagesToRead} página${pagesToRead > 1 ? 's' : ''} a 5 min/pág (${readingMinutes} min) + ${questionsCount} questões a 5 min/questão (${practiceMinutes} min).`,
+        };
+
+        practicePlan = {
+          questionsCount,
+          minutes: practiceMinutes,
+          targetOriginPage: mat.practiceStartOriginPage,
+          targetPhysicalPage: mat.practiceStartVolumePage,
+          answersPhysicalPage: mat.answersStartVolumePage,
+          reasonIfSkipped: null,
+        };
+      }
+    }
+  } else {
+    // Video or normative text flow without page-by-page PDF reading
+    sessionMode = 'revisao_leitura_questoes';
+    const practiceUnits = totalFiveMinUnits >= 5 ? Math.max(3, Math.round(totalFiveMinUnits * 0.35)) : 0;
+    const practiceMinutes = practiceUnits * MINUTES_PER_QUESTION;
+    if (practiceUnits > 0) {
+      practicePlan = {
+        questionsCount: practiceUnits,
+        minutes: practiceMinutes,
+        targetOriginPage: mat?.practiceStartOriginPage ?? null,
+        targetPhysicalPage: mat?.practiceStartVolumePage ?? null,
+        answersPhysicalPage: mat?.answersStartVolumePage ?? null,
+        reasonIfSkipped: null,
+      };
+    }
+  }
+
+  const practiceQuestionLimit = Math.max(3, practicePlan?.questionsCount ?? 5);
+  const recommendedQuestions = selectRecommendedQuestions(topic.groupCode, practiceQuestionLimit);
 
   const blocks: ActiveSessionPlan['blocks'] = [];
   if (dueReviewsIncluded.length > 0) {
     blocks.push({
-      title: `Revisão guiada (${dueReviewsIncluded.length} ponto${dueReviewsIncluded.length > 1 ? 's' : ''} devido${dueReviewsIncluded.length > 1 ? 's' : ''})`,
-      minutes: reviewMinutes,
-      description: 'Recordação ativa sem gabarito à vista; erro reagenda D+2 e insegurança D+3.',
+      title: `Revisão guiada (${dueReviewsIncluded.length} ponto${dueReviewsIncluded.length > 1 ? 's' : ''})`,
+      minutes: reviewBudgetMinutes,
+      description: 'Recordação ativa sem gabarito à vista (~5 min por revisão devida).',
     });
   }
-  blocks.push({
-    title: isPartialResume
-      ? `Retomada exatamente de onde parou — ${topic.id}`
-      : `Estudo guiado — ${topic.id}: ${topic.title}`,
-    minutes: coreMinutes,
-    description: `${resolved.sourceLabel}${cursor?.resumeNote ? ` · Ponto anterior: ${cursor.resumeNote}` : ''}`,
-  });
-  if (practiceMinutes > 0) {
+  if (readingRange) {
     blocks.push({
-      title: 'Prática de fixação obrigatória',
-      minutes: practiceMinutes,
-      description: `Resolver no mínimo 3 a 5 questões de ${topic.groupCode} sem olhar o gabarito antes da resposta.`,
+      title: isPartialResume
+        ? `Retomada de leitura — ${activeMatCode} pp. ${readingRange.startOriginPage}–${readingRange.endOriginPage}`
+        : `Leitura guiada — ${activeMatCode} pp. ${readingRange.startOriginPage}–${readingRange.endOriginPage}`,
+      minutes: readingRange.minutes,
+      description: `${readingRange.sectionTitle} · pp. físicas ${readingRange.startPhysicalPage ?? '—'}–${readingRange.endPhysicalPage ?? '—'} (Vol. ${resolved.volumeCode ?? '—'}) · 5 min/pág.`,
+    });
+  } else {
+    const coreMinutes = Math.max(5, remainingMinutes - (practicePlan?.minutes ?? 0));
+    blocks.push({
+      title: `Estudo guiado — ${topic.id}: ${topic.title}`,
+      minutes: coreMinutes,
+      description: resolved.sourceLabel,
+    });
+  }
+  if (practicePlan && practicePlan.questionsCount > 0) {
+    blocks.push({
+      title: `Questões de fixação (${practicePlan.questionsCount} questões)`,
+      minutes: practicePlan.minutes,
+      description: practicePlan.targetPhysicalPage
+        ? `Abrir ${activeMatCode} p. ${practicePlan.targetOriginPage} (p. física ${practicePlan.targetPhysicalPage}) sem consultar o gabarito antes.`
+        : `Resolver ${practicePlan.questionsCount} questões de ${topic.groupCode} (~5 min/questão) sem olhar o gabarito.`,
+    });
+  } else if (practicePlan?.reasonIfSkipped) {
+    blocks.push({
+      title: 'Questões após concluir base teórica',
+      minutes: 0,
+      description: practicePlan.reasonIfSkipped,
     });
   }
 
@@ -320,15 +622,22 @@ export function buildGuidedSessionPlan(
       group,
       format,
       sourceLabel: resolved.sourceLabel,
-      materialCode: cursor?.lastMaterialCode ?? resolved.materialCode,
+      materialCode: activeMatCode,
       volumeCode: resolved.volumeCode,
       originPage: effectiveOriginPage,
       physicalPage: effectivePhysicalPage,
       videoCode: cursor?.resumeVideoCode ?? resolved.videoCode,
       objective: FRONT_METADATA[frontId].entrySummary,
+      sessionMode,
+      reviewBudgetMinutes,
+      readingRange,
+      practicePlan,
       dueReviewsIncluded,
       recommendedQuestions,
-      minPracticeTarget: Math.max(3, topic.needsPracticeCount || 3),
+      minPracticeTarget: Math.max(
+        practicePlan?.questionsCount ?? 0,
+        topic.needsPracticeCount || 3,
+      ),
       isPartialResume,
       resumeNote: cursor?.resumeNote ?? null,
       blocks,

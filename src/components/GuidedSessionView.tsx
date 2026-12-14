@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
+  ArrowLeft,
+  ArrowRight,
   BookMarked,
   CheckCircle2,
   Clock,
+  Eye,
   Lock,
   Pause,
   Play,
@@ -11,8 +14,14 @@ import {
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import { calculatePhysicalPage } from '../data/canonicalRegistry';
+import {
+  TOPIC_BY_ID,
+  VIDEO_BY_CODE,
+  calculatePhysicalPage,
+  extractOriginPageFromPhysical,
+} from '../data/canonicalRegistry';
 import { FRONT_METADATA } from '../data/canonicalRules';
+import { getReviewStageLabel } from '../engine/spacedRepetition';
 import { requestBaseBridgeLesson } from '../services/apiClient';
 import {
   extractPhysicalPagesText,
@@ -23,9 +32,12 @@ import type {
   ConfidenceLevel,
   DriveFileMapping,
   GatekeeperResult,
+  ReviewScheduleItem,
   UserStudyState,
 } from '../types/study';
 import { DrivePageViewer } from './DrivePageViewer';
+
+type SessionStage = 'revisao' | 'leitura' | 'questoes' | 'fechamento';
 
 interface GuidedSessionViewProps {
   state: UserStudyState;
@@ -35,12 +47,25 @@ interface GuidedSessionViewProps {
   hasDriveToken: boolean;
   onAuthorizeDrive: () => void;
   onLocalPdfLoaded: (volumeCode: string) => void;
+  onRecordReview?: (input: {
+    item: ReviewScheduleItem;
+    confidence: ConfidenceLevel;
+    correct: boolean;
+    note: string;
+  }) => Promise<{
+    nextDueDate: string;
+    stageLabel: string;
+    needsVariedPractice: boolean;
+  }>;
   onSubmitSessionClose: (input: {
     idempotencyKey: string;
     partial: boolean;
+    completedReadingMilestone?: boolean;
     netMinutes: number;
     originPage: number | null;
     physicalPage: number | null;
+    nextOriginPage?: number | null;
+    nextPhysicalPage?: number | null;
     questionsAttempted: number;
     questionsCorrect: number;
     confidence: ConfidenceLevel;
@@ -63,6 +88,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   hasDriveToken,
   onAuthorizeDrive,
   onLocalPdfLoaded,
+  onRecordReview,
   onSubmitSessionClose,
   onPassGateVerification,
   onStudyRemediationFirst,
@@ -72,13 +98,46 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [running, setRunning] = useState(false);
 
-  // Editable closing fields (initialized when plan changes)
-  const [netMinutesInput, setNetMinutesInput] = useState<number>(plan?.requestedMinutes ?? 45);
-  const [originPageInput, setOriginPageInput] = useState<string>(
-    plan?.originPage ? String(plan.originPage) : '',
+  // Interactive step-by-step stage state
+  const [currentStage, setCurrentStage] = useState<SessionStage>('leitura');
+  const [completedStages, setCompletedStages] = useState<Partial<Record<SessionStage, boolean>>>({});
+  const [closeAsEarlyStop, setCloseAsEarlyStop] = useState<boolean>(false);
+
+  // Synced viewer location within session
+  const [viewerPhysicalPage, setViewerPhysicalPage] = useState<number | null>(
+    plan?.readingRange?.startPhysicalPage ?? plan?.physicalPage ?? null,
   );
-  const [questionsAttempted, setQuestionsAttempted] = useState<number>(3);
-  const [questionsCorrect, setQuestionsCorrect] = useState<number>(3);
+  const [viewerOriginPage, setViewerOriginPage] = useState<number | null>(
+    plan?.readingRange?.startOriginPage ?? plan?.originPage ?? null,
+  );
+  const [currentScrolledPhysical, setCurrentScrolledPhysical] = useState<number | null>(
+    plan?.readingRange?.startPhysicalPage ?? plan?.physicalPage ?? null,
+  );
+
+  // Review step local state
+  const [revealedReviewIds, setRevealedReviewIds] = useState<Record<string, boolean>>({});
+  const [recordedReviewStatus, setRecordedReviewStatus] = useState<Record<string, string>>({});
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+
+  // Practice step local state
+  const [showAnswerKey, setShowAnswerKey] = useState<boolean>(false);
+  const [revealedQuestions, setRevealedQuestions] = useState<Record<string, boolean>>({});
+
+  // Editable closing fields (initialized when plan changes)
+  const [netMinutesInput, setNetMinutesInput] = useState<number>(plan?.requestedMinutes ?? 55);
+  const [originPageInput, setOriginPageInput] = useState<string>(
+    plan?.readingRange
+      ? String(plan.readingRange.endOriginPage)
+      : plan?.originPage
+        ? String(plan.originPage)
+        : '',
+  );
+  const [questionsAttempted, setQuestionsAttempted] = useState<number>(
+    plan?.practicePlan?.questionsCount ?? 0,
+  );
+  const [questionsCorrect, setQuestionsCorrect] = useState<number>(
+    plan?.practicePlan?.questionsCount ?? 0,
+  );
   const [confidence, setConfidence] = useState<ConfidenceLevel>('seguro');
   const [resumeNote, setResumeNote] = useState<string>('');
   const [closeStatus, setCloseStatus] = useState<{
@@ -88,26 +147,85 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Hidden answer key toggle inside session practice
-  const [revealedQuestions, setRevealedQuestions] = useState<Record<string, boolean>>({});
-
   // Gatekeeper bridge lesson & verification
   const [bridgeMarkdown, setBridgeMarkdown] = useState<string | null>(null);
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [verificationAnswer, setVerificationAnswer] = useState('');
 
+  const stages = useMemo(() => {
+    if (!plan) return [] as { id: SessionStage; label: string; detail: string }[];
+    const list: { id: SessionStage; label: string; detail: string }[] = [];
+    if (plan.dueReviewsIncluded.length > 0) {
+      list.push({
+        id: 'revisao',
+        label: 'Revisão devida',
+        detail: `${plan.dueReviewsIncluded.length} ponto${plan.dueReviewsIncluded.length > 1 ? 's' : ''} · ${plan.reviewBudgetMinutes} min`,
+      });
+    }
+    if (plan.readingRange || plan.sessionMode !== 'revisao_e_pratica') {
+      list.push({
+        id: 'leitura',
+        label: plan.format === 'video' ? 'Aula guiada' : 'Leitura guiada',
+        detail: plan.readingRange
+          ? `pp. ${plan.readingRange.startOriginPage}–${plan.readingRange.endOriginPage} · ${plan.readingRange.minutes} min`
+          : `${Math.max(5, plan.requestedMinutes - plan.reviewBudgetMinutes - (plan.practicePlan?.minutes ?? 0))} min`,
+      });
+    }
+    if (plan.practicePlan && plan.practicePlan.questionsCount > 0) {
+      list.push({
+        id: 'questoes',
+        label: 'Questões',
+        detail: `${plan.practicePlan.questionsCount} questões · ${plan.practicePlan.minutes} min`,
+      });
+    }
+    list.push({
+      id: 'fechamento',
+      label: 'Fechamento',
+      detail: 'Salvar diário',
+    });
+    return list;
+  }, [plan]);
+
   useEffect(() => {
     if (plan) {
+      const startPhys = plan.readingRange?.startPhysicalPage ?? plan.physicalPage ?? null;
+      const startOrig = plan.readingRange?.startOriginPage ?? plan.originPage ?? null;
       setNetMinutesInput(plan.requestedMinutes);
-      setOriginPageInput(plan.originPage ? String(plan.originPage) : '');
-      setQuestionsAttempted(plan.minPracticeTarget);
-      setQuestionsCorrect(plan.minPracticeTarget);
+      setOriginPageInput(
+        plan.readingRange
+          ? String(plan.readingRange.endOriginPage)
+          : plan.originPage
+            ? String(plan.originPage)
+            : '',
+      );
+      const qTarget = plan.practicePlan?.questionsCount ?? 0;
+      setQuestionsAttempted(qTarget);
+      setQuestionsCorrect(qTarget);
       setConfidence('seguro');
       setResumeNote(plan.resumeNote ?? '');
       setCloseStatus(null);
       setElapsedSeconds(0);
       setRunning(false);
+      setCloseAsEarlyStop(false);
+      setCompletedStages({});
+      setShowAnswerKey(false);
+      setRevealedQuestions({});
+      setRevealedReviewIds({});
+      setRecordedReviewStatus({});
+      setReviewNotes({});
+      setViewerPhysicalPage(startPhys);
+      setViewerOriginPage(startOrig);
+      setCurrentScrolledPhysical(startPhys);
+      setCurrentStage(
+        plan.dueReviewsIncluded.length > 0
+          ? 'revisao'
+          : plan.readingRange || plan.sessionMode !== 'revisao_e_pratica'
+            ? 'leitura'
+            : plan.practicePlan && plan.practicePlan.questionsCount > 0
+              ? 'questoes'
+              : 'fechamento',
+      );
     }
   }, [plan?.idempotencyKey]);
 
@@ -224,7 +342,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             <button
               type="button"
               onClick={() => onStudyRemediationFirst(gatekeeper)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-[#1E3A8A] text-white text-xs sm:text-sm font-medium hover:bg-[#172554]"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded bg-[#1E3A8A] text-white text-xs sm:text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
             >
               <BookMarked className="w-4 h-4" />
               Estudar primeiro o trecho de base ({gatekeeper.missingTopicIds[0] ?? 'início'})
@@ -234,7 +352,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               type="button"
               disabled={bridgeLoading}
               onClick={handleGenerateBridge}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-60"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-4 h-4 text-[#1E3A8A]" />
               {bridgeLoading ? 'Gerando bloco curto de base...' : 'Explicar a base em um bloco curto'}
@@ -243,7 +361,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             <button
               type="button"
               onClick={onBackToToday}
-              className="px-3 py-2 text-xs text-[#6B7280] hover:text-[#111827]"
+              className="px-3 py-2 text-xs text-[#6B7280] hover:text-[#111827] whitespace-nowrap shrink-0"
             >
               Voltar para Hoje
             </button>
@@ -266,7 +384,6 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </div>
           )}
 
-          {/* Drive Viewer on Prior Section */}
           {gatekeeper.priorVolumeCode && gatekeeper.priorVolumePage && (
             <div className="space-y-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -284,7 +401,6 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </div>
           )}
 
-          {/* Verification Check to Unlock */}
           <div className="border-t border-[#E5E7EB] pt-5 space-y-3">
             <h2 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-[#1E3A8A]" />
@@ -304,7 +420,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               type="button"
               disabled={verificationAnswer.trim().length < 20}
               onClick={() => onPassGateVerification(gatekeeper, verificationAnswer)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534] disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <CheckCircle2 className="w-4 h-4" />
               Registrar compreensão da base e liberar
@@ -324,12 +440,12 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             Nenhuma sessão ativa aberta no momento
           </h1>
           <p className="text-sm text-[#4B5563] max-w-md mx-auto">
-            Volte à tela Hoje e digite seu tempo disponível (por exemplo, "Continuar. Tenho 45 minutos") ou escolha um ponto do edital.
+            Volte à tela Hoje e digite seu tempo disponível (por exemplo, "Continuar. Tenho 55 minutos") ou escolha um ponto do edital.
           </p>
           <button
             type="button"
             onClick={onBackToToday}
-            className="px-4 py-2 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554]"
+            className="px-4 py-2 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
           >
             Ir para Hoje
           </button>
@@ -338,16 +454,55 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     );
   }
 
-  // --- VIEW 3: ACTIVE GUIDED SESSION ---
+  // --- VIEW 3: ACTIVE STEP-BY-STEP GUIDED SESSION ---
   const parsedOrigin = originPageInput.trim() ? Number(originPageInput) : null;
   const computedPhysicalPage =
     plan.materialCode && parsedOrigin
       ? calculatePhysicalPage(plan.materialCode, parsedOrigin)
       : plan.physicalPage;
+  const nextUnreadOriginPage = parsedOrigin ? parsedOrigin + 1 : null;
+  const nextUnreadPhysicalPage =
+    plan.materialCode && nextUnreadOriginPage
+      ? calculatePhysicalPage(plan.materialCode, nextUnreadOriginPage)
+      : null;
 
   const frontMeta = FRONT_METADATA[plan.frontId];
+  const hasPracticeStage = Boolean(plan.practicePlan && plan.practicePlan.questionsCount > 0);
+  const isPreparatoryReadingOnly =
+    plan.sessionMode === 'leitura_preparatoria' &&
+    Boolean(plan.readingRange) &&
+    !hasPracticeStage;
 
-  const handleAction = async (partial: boolean) => {
+  const advanceToStage = (nextStage: SessionStage, markDone?: SessionStage) => {
+    if (markDone) {
+      setCompletedStages((prev) => ({ ...prev, [markDone]: true }));
+    }
+    setCurrentStage(nextStage);
+
+    if (nextStage === 'leitura' && plan.readingRange) {
+      setViewerPhysicalPage(plan.readingRange.startPhysicalPage ?? plan.physicalPage);
+      setViewerOriginPage(plan.readingRange.startOriginPage);
+    }
+    if (nextStage === 'questoes' && plan.practicePlan?.targetPhysicalPage) {
+      setViewerPhysicalPage(plan.practicePlan.targetPhysicalPage);
+      setViewerOriginPage(plan.practicePlan.targetOriginPage);
+    }
+  };
+
+  const handleStopEarlyClick = () => {
+    let detectedOrigin = parsedOrigin;
+    if (plan.materialCode && currentScrolledPhysical) {
+      const fromPhys = extractOriginPageFromPhysical(plan.materialCode, currentScrolledPhysical);
+      if (fromPhys) detectedOrigin = fromPhys;
+    }
+    if (detectedOrigin) {
+      setOriginPageInput(String(detectedOrigin));
+    }
+    setCloseAsEarlyStop(true);
+    setCurrentStage('fechamento');
+  };
+
+  const handleAction = async (earlyPartial: boolean) => {
     if (submitting) return;
     setSubmitting(true);
     try {
@@ -356,20 +511,44 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           ? netMinutesInput
           : Math.max(1, Math.round(elapsedSeconds / 60) || 10);
 
-      const summaryText = partial
-        ? `Sessão parcial em ${frontMeta.shortLabel} (${plan.topic.id}) · parou na p. ${parsedOrigin ?? '—'} (${effectiveMins} min)`
-        : `Sessão concluída em ${frontMeta.shortLabel} (${plan.topic.id}) · ${effectiveMins} min · ${questionsCorrect}/${questionsAttempted} questões`;
+      const reachedEndOfTheory =
+        Boolean(plan.readingRange) &&
+        parsedOrigin !== null &&
+        parsedOrigin >= (plan.readingRange?.theoryEndOriginPage ?? 9999);
+
+      const isMilestoneOnly =
+        !earlyPartial && isPreparatoryReadingOnly && !reachedEndOfTheory;
+
+      const storeAsPartial = earlyPartial || isMilestoneOnly;
+
+      const summaryText = earlyPartial
+        ? `Parada parcial em ${frontMeta.shortLabel} (${plan.topic.id}) · concluiu até p. ${parsedOrigin ?? '—'} (${effectiveMins} min)`
+        : isMilestoneOnly
+          ? `Leitura preparatória em ${frontMeta.shortLabel} (${plan.topic.id}) · leu até p. ${parsedOrigin ?? '—'} (${effectiveMins} min)`
+          : `Sessão concluída em ${frontMeta.shortLabel} (${plan.topic.id}) · ${effectiveMins} min · ${questionsCorrect}/${questionsAttempted} questões`;
 
       const res = await onSubmitSessionClose({
-        idempotencyKey: partial ? `${plan.idempotencyKey}_parcial` : plan.idempotencyKey,
-        partial,
+        idempotencyKey: earlyPartial
+          ? `${plan.idempotencyKey}_parcial`
+          : plan.idempotencyKey,
+        partial: storeAsPartial,
+        completedReadingMilestone: isMilestoneOnly,
         netMinutes: effectiveMins,
         originPage: parsedOrigin,
         physicalPage: computedPhysicalPage,
-        questionsAttempted: partial ? 0 : questionsAttempted,
-        questionsCorrect: partial ? 0 : Math.min(questionsAttempted, questionsCorrect),
+        nextOriginPage: nextUnreadOriginPage,
+        nextPhysicalPage: nextUnreadPhysicalPage,
+        questionsAttempted: earlyPartial || isMilestoneOnly ? 0 : questionsAttempted,
+        questionsCorrect:
+          earlyPartial || isMilestoneOnly
+            ? 0
+            : Math.min(questionsAttempted, questionsCorrect),
         confidence,
-        resumeNote: resumeNote.trim() || `Parou na p. ${parsedOrigin ?? plan.originPage ?? 1} de ${plan.materialCode ?? plan.topic.id}`,
+        resumeNote:
+          resumeNote.trim() ||
+          (nextUnreadOriginPage
+            ? `Leu até p. ${parsedOrigin} de ${plan.materialCode ?? plan.topic.id}; retomar na p. ${nextUnreadOriginPage}`
+            : `Parou na p. ${parsedOrigin ?? plan.originPage ?? 1} de ${plan.materialCode ?? plan.topic.id}`),
         summary: summaryText,
       });
 
@@ -380,176 +559,421 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           ? `Fechamento ignorado: a chave ${plan.idempotencyKey} já foi registrada no Diário (idempotência garantida).`
           : `${summaryText}. ${res.nextSummary}`,
       });
+      setCompletedStages((prev) => ({ ...prev, fechamento: true }));
       setRunning(false);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const activeVideo = plan.videoCode ? VIDEO_BY_CODE[plan.videoCode] : undefined;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-      {/* Session Header + Stopwatch */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="text-xs font-mono text-[#1E3A8A]">
-            {frontMeta.label} · {plan.topic.id} · {plan.group?.code}
-            {plan.isPartialResume ? ' · RETOMADA PARCIAL' : ''}
-          </div>
-          <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827]">
-            {plan.topic.title}
-          </h1>
-          <p className="text-xs text-[#4B5563]">
-            {plan.sourceLabel}
-          </p>
-          {plan.resumeNote && (
-            <p className="text-xs text-[#92400E] bg-[#FFFBEB] border border-[#FCD34D] rounded px-2.5 py-1 inline-block mt-1">
-              Retomando exatamente de onde parou: {plan.resumeNote}
-            </p>
-          )}
-        </div>
-
-        {/* Live Timer Control */}
-        <div className="flex items-center gap-3 shrink-0 bg-[#FAF9F6] border border-[#E5E7EB] rounded-lg px-4 py-3">
-          <Clock className="w-4 h-4 text-[#1E3A8A]" />
-          <div className="font-mono text-2xl font-semibold tabular-nums text-[#111827]">
-            {formatTimer(elapsedSeconds)}
-          </div>
-          <button
-            type="button"
-            onClick={() => setRunning((r) => !r)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554]"
-          >
-            {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            {running ? 'Pausar' : 'Iniciar'}
-          </button>
-        </div>
-      </div>
-
-      {/* Session Blocks Plan */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {plan.blocks.map((blk, i) => (
-          <div key={blk.title} className="bg-white border border-[#E5E7EB] rounded-lg p-4 space-y-1">
-            <div className="flex items-center justify-between text-xs font-mono text-[#6B7280]">
-              <span>Bloco {i + 1}</span>
-              <span className="tabular-nums">{blk.minutes} min</span>
+      {/* Session Header + Page Clarity + Live Stopwatch */}
+      <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm space-y-4">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="text-xs font-mono text-[#1E3A8A]">
+              {frontMeta.label} · {plan.topic.id} · {plan.group?.code} · Orçamento {plan.requestedMinutes} min
+              {plan.isPartialResume ? ' · RETOMADA PARCIAL' : ''}
             </div>
-            <div className="text-sm font-semibold text-[#111827]">{blk.title}</div>
-            <p className="text-xs text-[#4B5563] leading-relaxed">{blk.description}</p>
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827] text-balance">
+              {plan.topic.title}
+            </h1>
+            <div className="text-xs text-[#4B5563]">
+              {plan.readingRange ? (
+                <span>
+                  <strong className="text-[#111827]">
+                    {plan.materialCode} · Leia da p. {plan.readingRange.startOriginPage} até a p. {plan.readingRange.endOriginPage}
+                  </strong>{' '}
+                  (pp. físicas {plan.readingRange.startPhysicalPage ?? '—'}–{plan.readingRange.endPhysicalPage ?? '—'} do Vol. {plan.volumeCode})
+                  {' · '}
+                  {plan.readingRange.rationaleText}
+                </span>
+              ) : (
+                <span>{plan.sourceLabel}</span>
+              )}
+            </div>
           </div>
-        ))}
+
+          <div className="flex items-center gap-3 shrink-0 bg-[#FAF9F6] border border-[#E5E7EB] rounded-lg px-4 py-3 self-start">
+            <Clock className="w-4 h-4 text-[#1E3A8A]" />
+            <div className="font-mono text-2xl font-semibold tabular-nums text-[#111827]">
+              {formatTimer(elapsedSeconds)}
+            </div>
+            <button
+              type="button"
+              onClick={() => setRunning((r) => !r)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+            >
+              {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {running ? 'Pausar' : 'Iniciar'}
+            </button>
+          </div>
+        </div>
+
+        {plan.readingRange && (
+          <div className="px-4 py-2.5 rounded bg-[#FAF9F6] border border-[#E5E7EB] text-xs text-[#4B5563]">
+            {plan.readingRange.physicalExplanation}
+          </div>
+        )}
+
+        {/* Interactive Step-by-Step Progress Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[#E5E7EB]">
+          {stages.map((st, idx) => {
+            const isActive = currentStage === st.id;
+            const isDone = Boolean(completedStages[st.id]);
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => {
+                  setCloseAsEarlyStop(false);
+                  advanceToStage(st.id);
+                }}
+                className={`text-left px-3.5 py-2.5 rounded-lg border transition-colors ${
+                  isActive
+                    ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                    : isDone
+                      ? 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
+                      : 'bg-[#FAF9F6] text-[#111827] border-[#E5E7EB] hover:bg-[#F1F5F9]'
+                }`}
+              >
+                <div className="flex items-center justify-between text-[11px] font-mono tabular-nums opacity-90">
+                  <span>Etapa {idx + 1}</span>
+                  <span>{isDone ? 'Concluída' : isActive ? 'Atual' : 'A seguir'}</span>
+                </div>
+                <div className="text-sm font-semibold mt-0.5 truncate">{st.label}</div>
+                <div className={`text-xs mt-0.5 truncate ${isActive ? 'text-white/90' : 'text-[#6B7280]'}`}>
+                  {st.detail}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      {/* Main Content + Closing Form */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Cols: Drive Page Viewer + Practice */}
-        <div className="lg:col-span-2 space-y-6">
+      {/* STEP 1: REVISÃO DEVIDA */}
+      {currentStage === 'revisao' && (
+        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E7EB] pb-4">
+            <div>
+              <div className="text-xs font-mono text-[#1E3A8A]">
+                Etapa 1 · Recordação ativa · {plan.reviewBudgetMinutes} min reservados (~5 min por ponto)
+              </div>
+              <h2 className="font-serif text-xl font-semibold text-[#111827] mt-0.5">
+                O que fazer agora: revisar pontos devidos antes da leitura nova
+              </h2>
+            </div>
+          </div>
+
+          <div className="space-y-4">
+            {plan.dueReviewsIncluded.map((item) => {
+              const t = TOPIC_BY_ID[item.topicId];
+              const isRevealed = Boolean(revealedReviewIds[item.topicId]);
+              const savedNote = recordedReviewStatus[item.topicId];
+              return (
+                <div key={item.topicId} className="p-4 rounded-lg border border-[#E5E7EB] bg-[#FAF9F6] space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-mono text-[#6B7280]">
+                        {item.topicId} · {getReviewStageLabel(item.stage)} · Vencimento {item.dueDate}
+                      </div>
+                      <div className="text-sm font-semibold text-[#111827] mt-0.5">
+                        {t?.title ?? item.topicId}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRevealedReviewIds((prev) => ({
+                          ...prev,
+                          [item.topicId]: !prev[item.topicId],
+                        }))
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+                    >
+                      <Eye className="w-3.5 h-3.5" />
+                      {isRevealed ? 'Ocultar fonte' : 'Conferir fonte'}
+                    </button>
+                  </div>
+
+                  {isRevealed && (
+                    <div className="p-3 rounded bg-white border border-[#E5E7EB] text-xs text-[#374151]">
+                      Referência canônica: {t?.localizacao || 'Consultar caderno de anotações'} · Prática: {t?.pratica || '3 questões'}
+                    </div>
+                  )}
+
+                  <input
+                    type="text"
+                    value={reviewNotes[item.topicId] ?? ''}
+                    onChange={(e) =>
+                      setReviewNotes((prev) => ({ ...prev, [item.topicId]: e.target.value }))
+                    }
+                    placeholder="Anote rapidamente a regra principal que lembrou de cabeça..."
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] bg-white text-xs text-[#111827]"
+                  />
+
+                  {savedNote ? (
+                    <div className="text-xs font-medium text-[#15803D]">{savedNote}</div>
+                  ) : onRecordReview ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onRecordReview({
+                            item,
+                            confidence: 'seguro',
+                            correct: true,
+                            note: reviewNotes[item.topicId] ?? '',
+                          });
+                          setRecordedReviewStatus((p) => ({
+                            ...p,
+                            [item.topicId]: `Registrado com segurança · próxima revisão ${res.stageLabel} em ${res.nextDueDate}.`,
+                          }));
+                        }}
+                        className="px-3 py-1.5 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534] whitespace-nowrap shrink-0"
+                      >
+                        Lembrei com segurança
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onRecordReview({
+                            item,
+                            confidence: 'inseguro',
+                            correct: true,
+                            note: reviewNotes[item.topicId] ?? '',
+                          });
+                          setRecordedReviewStatus((p) => ({
+                            ...p,
+                            [item.topicId]: `Reforço agendado para ${res.nextDueDate} (${res.stageLabel}).`,
+                          }));
+                        }}
+                        className="px-3 py-1.5 rounded border border-[#D97706] bg-[#FFFBEB] text-[#B45309] text-xs font-medium hover:bg-[#FEF3C7] whitespace-nowrap shrink-0"
+                      >
+                        Lembrei com dúvida (D+3)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await onRecordReview({
+                            item,
+                            confidence: 'erro',
+                            correct: false,
+                            note: reviewNotes[item.topicId] ?? '',
+                          });
+                          setRecordedReviewStatus((p) => ({
+                            ...p,
+                            [item.topicId]: `Erro enviado ao Caderno de Erros · reforço em ${res.nextDueDate}.`,
+                          }));
+                        }}
+                        className="px-3 py-1.5 rounded border border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium hover:bg-[#FEE2E2] whitespace-nowrap shrink-0"
+                      >
+                        Não lembrei (D+2)
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex justify-end pt-2 border-t border-[#E5E7EB]">
+            <button
+              type="button"
+              onClick={() =>
+                advanceToStage(
+                  stages.find((s) => s.id === 'leitura')
+                    ? 'leitura'
+                    : hasPracticeStage
+                      ? 'questoes'
+                      : 'fechamento',
+                  'revisao',
+                )
+              }
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+            >
+              Concluir revisão e avançar
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 2: LEITURA GUIADA */}
+      {currentStage === 'leitura' && (
+        <div className="space-y-5">
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-xs font-mono text-[#1E3A8A]">
+                  {plan.readingRange
+                    ? `Etapa de Leitura · ${plan.readingRange.pagesCount} pág${plan.readingRange.pagesCount > 1 ? 's' : ''} × 5 min = ${plan.readingRange.minutes} min`
+                    : `Etapa de Estudo Guiado (${plan.format})`}
+                </div>
+                <h2 className="font-serif text-xl font-semibold text-[#111827]">
+                  {plan.readingRange
+                    ? `O que fazer agora: leia da p. ${plan.readingRange.startOriginPage} até a p. ${plan.readingRange.endOriginPage} de ${plan.materialCode}`
+                    : `Estudar aula ${plan.videoCode ?? plan.topic.id}: ${plan.topic.title}`}
+                </h2>
+                {plan.readingRange && (
+                  <p className="text-xs text-[#4B5563]">
+                    Assunto do trecho: <span className="font-medium text-[#111827]">{plan.readingRange.sectionTitle}</span>
+                    {' · '}
+                    Progresso teórico da apostila: até p. {plan.readingRange.endOriginPage} de {plan.readingRange.theoryEndOriginPage}
+                  </p>
+                )}
+              </div>
+
+              {plan.readingRange && (
+                <div className="px-3.5 py-2 rounded bg-[#F1F5F9] border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#111827] shrink-0">
+                  Vol. {plan.volumeCode} · pp. físicas {plan.readingRange.startPhysicalPage ?? '—'}–{plan.readingRange.endPhysicalPage ?? '—'}
+                </div>
+              )}
+            </div>
+
+            {isPreparatoryReadingOnly && plan.practicePlan?.reasonIfSkipped && (
+              <div className="p-3.5 rounded bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E] leading-relaxed">
+                <strong>Bloco de leitura preparatória (sem questões nesta sessão):</strong> {plan.practicePlan.reasonIfSkipped}
+              </div>
+            )}
+
+            {plan.format === 'video' && activeVideo && (
+              <div className="p-3.5 rounded bg-[#FAF9F6] border border-[#E5E7EB] text-xs text-[#111827] flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Vídeo-aula indicada: <strong>{activeVideo.code}</strong> · {activeVideo.title} ({activeVideo.duration})
+                </span>
+                {activeVideo.url && (
+                  <a
+                    href={activeVideo.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[#1E3A8A] underline font-medium"
+                  >
+                    Abrir aula no Gran
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
           <DrivePageViewer
             volumeCode={plan.volumeCode}
-            physicalPage={computedPhysicalPage}
-            originPage={parsedOrigin}
+            physicalPage={viewerPhysicalPage}
+            originPage={viewerOriginPage}
             materialCode={plan.materialCode}
+            targetEndPhysicalPage={plan.readingRange?.endPhysicalPage ?? null}
+            targetEndOriginPage={plan.readingRange?.endOriginPage ?? null}
+            rangeCaption={
+              plan.readingRange
+                ? `Meta de leitura deste bloco: ${plan.materialCode} da p. ${plan.readingRange.startOriginPage} até p. ${plan.readingRange.endOriginPage} (pp. físicas ${plan.readingRange.startPhysicalPage ?? '—'}–${plan.readingRange.endPhysicalPage ?? '—'})`
+                : null
+            }
+            onPageChange={(phys) => setCurrentScrolledPhysical(phys)}
             driveMappings={driveMappings}
             hasDriveToken={hasDriveToken}
             onAuthorizeDrive={onAuthorizeDrive}
             onLocalPdfLoaded={onLocalPdfLoaded}
           />
 
-          {/* Recommended Questions with Hidden Gabarito */}
-          <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-serif text-xl font-semibold text-[#111827]">
-                Questões vinculadas ({plan.group?.code})
-              </h2>
-              <span className="text-xs text-[#6B7280]">
-                Localizador sem gabarito antes da tentativa
-              </span>
-            </div>
+          {/* Step Advance Action Bar */}
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleStopEarlyClick}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+            >
+              <AlertOctagon className="w-4 h-4 text-[#B45309]" />
+              Precisei parar antes (salvar página atual)
+            </button>
 
-            {plan.recommendedQuestions.length === 0 ? (
-              <p className="text-xs text-[#4B5563]">
-                {plan.topic.pratica || 'Consulte a bateria de questões ao final da apostila.'}
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded">
-                {plan.recommendedQuestions.map((q) => {
-                  const revealed = Boolean(revealedQuestions[q.id]);
-                  return (
-                    <div key={q.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                      <div className="space-y-0.5">
-                        <div className="font-mono font-medium text-[#111827]">
-                          {q.id} · {q.bankLabel} ({q.year || '—'})
-                        </div>
-                        <div className="text-[#4B5563]">
-                          {revealed
-                            ? `Localização completa: ${q.volumeFile} · pp. ${q.pages} (${q.originScope})`
-                            : 'Tente resolver no caderno antes de abrir o localizador comentado.'}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevealedQuestions((prev) => ({
-                            ...prev,
-                            [q.id]: !prev[q.id],
-                          }))
-                        }
-                        className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] shrink-0 self-start sm:self-auto"
-                      >
-                        {revealed ? 'Ocultar localizador' : 'Abrir localizador no banco'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (plan.readingRange) {
+                  setOriginPageInput(String(plan.readingRange.endOriginPage));
+                }
+                setCloseAsEarlyStop(false);
+                advanceToStage(hasPracticeStage ? 'questoes' : 'fechamento', 'leitura');
+              }}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+            >
+              {hasPracticeStage
+                ? plan.readingRange
+                  ? `Concluí até a p. ${plan.readingRange.endOriginPage} — Ir para Questões (${plan.practicePlan!.questionsCount})`
+                  : `Concluí a aula — Ir para Questões (${plan.practicePlan!.questionsCount})`
+                : plan.readingRange
+                  ? `Concluí a leitura até a p. ${plan.readingRange.endOriginPage} — Registrar sessão`
+                  : 'Concluí o estudo — Ir para Fechamento'}
+              <ArrowRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
+      )}
 
-        {/* Right Col: Editable Idempotent Closing Form */}
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-5 h-fit">
-          <div className="border-b border-[#E5E7EB] pb-3">
-            <h2 className="font-serif text-xl font-semibold text-[#111827]">
-              Fechamento real da sessão
-            </h2>
-            <p className="text-xs text-[#6B7280] mt-1">
-              Ajuste o que você realmente concluiu. Chave idempotente: <span className="font-mono">{plan.idempotencyKey}</span>
-            </p>
-          </div>
-
-          <div className="space-y-4 text-xs">
-            <label className="block space-y-1">
-              <span className="font-medium text-[#111827]">Tempo líquido estudado (minutos)</span>
-              <input
-                type="number"
-                min={1}
-                max={300}
-                value={netMinutesInput}
-                onChange={(e) => setNetMinutesInput(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
-              />
-            </label>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block space-y-1">
-                <span className="font-medium text-[#111827]">Página da parte (origem)</span>
-                <input
-                  type="number"
-                  min={1}
-                  value={originPageInput}
-                  onChange={(e) => setOriginPageInput(e.target.value)}
-                  placeholder="Ex.: 8"
-                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
-                />
-              </label>
-              <div className="space-y-1">
-                <span className="font-medium text-[#111827] block">Página física (Vol. {plan.volumeCode ?? '—'})</span>
-                <div className="px-3 py-2 rounded border border-[#E5E7EB] bg-[#F1F5F9] font-mono tabular-nums text-sm text-[#1E3A8A]">
-                  {computedPhysicalPage ?? '—'}
+      {/* STEP 3: QUESTÕES DE FIXAÇÃO */}
+      {currentStage === 'questoes' && plan.practicePlan && (
+        <div className="space-y-5">
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-mono text-[#1E3A8A]">
+                  Etapa de Questões · {plan.practicePlan.questionsCount} questões × 5 min = {plan.practicePlan.minutes} min
                 </div>
+                <h2 className="font-serif text-xl font-semibold text-[#111827] mt-0.5">
+                  O que fazer agora: resolver {plan.practicePlan.questionsCount} questões sem olhar o gabarito
+                </h2>
+                <p className="text-xs text-[#4B5563] mt-1">
+                  {plan.practicePlan.targetPhysicalPage
+                    ? `Na apostila ${plan.materialCode}, a bateria de questões começa na p. ${plan.practicePlan.targetOriginPage} (p. física ${plan.practicePlan.targetPhysicalPage} do Vol. ${plan.volumeCode}).`
+                    : `Resolva ${plan.practicePlan.questionsCount} questões de ${plan.group?.code} no banco abaixo antes de abrir o gabarito.`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {plan.practicePlan.targetPhysicalPage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewerPhysicalPage(plan.practicePlan!.targetPhysicalPage);
+                      setViewerOriginPage(plan.practicePlan!.targetOriginPage);
+                    }}
+                    className="px-3 py-2 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+                  >
+                    Ir para p. {plan.practicePlan.targetOriginPage} das questões
+                  </button>
+                )}
+
+                {plan.practicePlan.answersPhysicalPage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextReveal = !showAnswerKey;
+                      setShowAnswerKey(nextReveal);
+                      if (nextReveal && plan.practicePlan?.answersPhysicalPage) {
+                        setViewerPhysicalPage(plan.practicePlan.answersPhysicalPage);
+                      }
+                    }}
+                    className="px-3 py-2 rounded border border-[#D97706] bg-[#FFFBEB] text-xs font-medium text-[#B45309] hover:bg-[#FEF3C7] whitespace-nowrap shrink-0"
+                  >
+                    {showAnswerKey
+                      ? 'Ocultar gabarito'
+                      : `Revelar gabarito (p. física ${plan.practicePlan.answersPhysicalPage})`}
+                  </button>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            {showAnswerKey && plan.practicePlan.answersPhysicalPage && (
+              <div className="p-3 rounded bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534]">
+                Gabarito aberto no leitor abaixo (Vol. {plan.volumeCode} · p. física {plan.practicePlan.answersPhysicalPage}). Confira questão por questão e registre seus acertos abaixo.
+              </div>
+            )}
+
+            {/* Quick performance capture inside Practice Step */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E5E7EB] text-xs">
               <label className="block space-y-1">
                 <span className="font-medium text-[#111827]">Questões resolvidas</span>
                 <input
@@ -572,9 +996,218 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                   className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
                 />
               </label>
+              <label className="block space-y-1">
+                <span className="font-medium text-[#111827]">Segurança na execução</span>
+                <select
+                  value={confidence}
+                  onChange={(e) => setConfidence(e.target.value as ConfidenceLevel)}
+                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] bg-white text-sm text-[#111827]"
+                >
+                  <option value="seguro">Seguro</option>
+                  <option value="inseguro">Inseguro / chute (D+3)</option>
+                  <option value="erro">Errei / lacuna (D+2)</option>
+                  <option value="consulta">Com consulta (D+3)</option>
+                </select>
+              </label>
             </div>
+          </div>
+
+          {plan.volumeCode && (
+            <DrivePageViewer
+              volumeCode={plan.volumeCode}
+              physicalPage={viewerPhysicalPage}
+              originPage={viewerOriginPage}
+              materialCode={plan.materialCode}
+              rangeCaption={
+                showAnswerKey && plan.practicePlan.answersPhysicalPage
+                  ? `Gabarito de ${plan.materialCode} · p. física ${plan.practicePlan.answersPhysicalPage} (Vol. ${plan.volumeCode})`
+                  : plan.practicePlan.targetPhysicalPage
+                    ? `Questões de ${plan.materialCode} · p. ${plan.practicePlan.targetOriginPage} (p. física ${plan.practicePlan.targetPhysicalPage})`
+                    : null
+              }
+              driveMappings={driveMappings}
+              hasDriveToken={hasDriveToken}
+              onAuthorizeDrive={onAuthorizeDrive}
+              onLocalPdfLoaded={onLocalPdfLoaded}
+            />
+          )}
+
+          {/* Canonical Question Bank Locators */}
+          {plan.recommendedQuestions.length > 0 && (
+            <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-serif text-lg font-semibold text-[#111827]">
+                  Questões do banco oficial ({plan.group?.code})
+                </h3>
+                <span className="text-xs text-[#6B7280]">
+                  Localizador oculto até tentativa
+                </span>
+              </div>
+              <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded">
+                {plan.recommendedQuestions.map((q) => {
+                  const revealed = Boolean(revealedQuestions[q.id]);
+                  return (
+                    <div key={q.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                      <div className="space-y-0.5">
+                        <div className="font-mono font-medium text-[#111827]">
+                          {q.id} · {q.bankLabel} ({q.year || '—'})
+                        </div>
+                        <div className="text-[#4B5563]">
+                          {revealed
+                            ? `Localização completa: ${q.volumeFile} · pp. ${q.pages} (${q.originScope})`
+                            : 'Resolva primeiro no caderno ou na apostila antes de abrir o localizador comentado.'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedQuestions((prev) => ({
+                            ...prev,
+                            [q.id]: !prev[q.id],
+                          }))
+                        }
+                        className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0 self-start sm:self-auto"
+                      >
+                        {revealed ? 'Ocultar localizador' : 'Abrir localizador no banco'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => advanceToStage('leitura')}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Voltar para Leitura
+            </button>
+
+            <button
+              type="button"
+              onClick={() => advanceToStage('fechamento', 'questoes')}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+            >
+              Concluí as questões — Ir para Fechamento
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* STEP 4: FECHAMENTO REAL DA SESSÃO */}
+      {currentStage === 'fechamento' && (
+        <div className="max-w-3xl mx-auto bg-white border border-[#E5E7EB] rounded-lg p-6 sm:p-8 space-y-5">
+          <div className="border-b border-[#E5E7EB] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-serif text-2xl font-semibold text-[#111827]">
+                {closeAsEarlyStop ? 'Salvar parada parcial' : 'Fechamento real da sessão'}
+              </h2>
+              <p className="text-xs text-[#6B7280] mt-1">
+                Confirme a última página concluída para que a próxima sessão comece exatamente da página seguinte.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCloseAsEarlyStop(false);
+                advanceToStage(hasPracticeStage ? 'questoes' : 'leitura');
+              }}
+              className="inline-flex items-center gap-1.5 text-xs text-[#1E3A8A] hover:underline whitespace-nowrap shrink-0 self-start"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Voltar etapa
+            </button>
+          </div>
+
+          {closeAsEarlyStop && (
+            <div className="p-3.5 rounded bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E]">
+              Parada parcial selecionada: informe até qual página você concluiu. Na próxima sessão, o sistema retomará diretamente deste ponto sem avançar o tópico.
+            </div>
+          )}
+
+          {!closeAsEarlyStop && isPreparatoryReadingOnly && (
+            <div className="p-3.5 rounded bg-[#F1F5F9] border border-[#E5E7EB] text-xs text-[#374151]">
+              Bloco de leitura preparatória concluído: sua próxima sessão nesta matéria retomará exatamente na{' '}
+              <strong>p. {nextUnreadOriginPage ?? 'seguinte'}</strong> para finalizar a base teórica antes das questões.
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+            <label className="block space-y-1">
+              <span className="font-medium text-[#111827]">Tempo líquido estudado (minutos)</span>
+              <input
+                type="number"
+                min={1}
+                max={300}
+                value={netMinutesInput}
+                onChange={(e) => setNetMinutesInput(Number(e.target.value) || 0)}
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+              />
+            </label>
 
             <label className="block space-y-1">
+              <span className="font-medium text-[#111827]">
+                Última página concluída ({plan.materialCode ?? 'apostila'})
+              </span>
+              <input
+                type="number"
+                min={1}
+                value={originPageInput}
+                onChange={(e) => setOriginPageInput(e.target.value)}
+                placeholder="Ex.: 12"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+              />
+            </label>
+
+            <div className="p-3 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-0.5">
+              <span className="text-[#6B7280] block">Página física correspondente (Vol. {plan.volumeCode ?? '—'})</span>
+              <span className="font-mono tabular-nums text-sm font-semibold text-[#111827]">
+                {computedPhysicalPage ?? '—'}
+              </span>
+            </div>
+
+            <div className="p-3 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-0.5">
+              <span className="text-[#6B7280] block">Próxima página não lida</span>
+              <span className="font-mono tabular-nums text-sm font-semibold text-[#1E3A8A]">
+                {nextUnreadOriginPage
+                  ? `p. ${nextUnreadOriginPage}${nextUnreadPhysicalPage ? ` (física ${nextUnreadPhysicalPage})` : ''}`
+                  : 'Próximo tópico'}
+              </span>
+            </div>
+
+            {!closeAsEarlyStop && !isPreparatoryReadingOnly && (
+              <>
+                <label className="block space-y-1">
+                  <span className="font-medium text-[#111827]">Questões resolvidas</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={200}
+                    value={questionsAttempted}
+                    onChange={(e) => setQuestionsAttempted(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="font-medium text-[#111827]">Acertos</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={questionsAttempted}
+                    value={questionsCorrect}
+                    onChange={(e) => setQuestionsCorrect(Math.max(0, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                  />
+                </label>
+              </>
+            )}
+
+            <label className="block space-y-1 sm:col-span-2">
               <span className="font-medium text-[#111827]">Segurança na execução</span>
               <select
                 value={confidence}
@@ -588,52 +1221,78 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               </select>
             </label>
 
-            <label className="block space-y-1">
+            <label className="block space-y-1 sm:col-span-2">
               <span className="font-medium text-[#111827]">Marcador de retomada / observação</span>
               <input
                 type="text"
                 value={resumeNote}
                 onChange={(e) => setResumeNote(e.target.value)}
-                placeholder="Ex.: Parei aos 10 min na p. 8 (G27)"
+                placeholder="Ex.: Concluí 1.1 Introdução até p. 12; continuar de 1.2 Fontes"
                 className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-sm text-[#111827]"
               />
             </label>
           </div>
 
-          <div className="space-y-2.5 pt-2">
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => handleAction(false)}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] disabled:opacity-50"
-            >
-              <Send className="w-4 h-4" />
-              Registrar sessão concluída
-            </button>
-
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => handleAction(true)}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-50"
-            >
-              <AlertOctagon className="w-3.5 h-3.5 text-[#B45309]" />
-              Salvar parada parcial (retomar do mesmo ponto)
-            </button>
+          <div className="flex flex-col sm:flex-row gap-3 pt-2">
+            {closeAsEarlyStop ? (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => handleAction(true)}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-[#B45309] text-white text-sm font-medium hover:bg-[#92400E] disabled:opacity-50 whitespace-nowrap"
+              >
+                <AlertOctagon className="w-4 h-4" />
+                Salvar parada parcial (retomar do mesmo ponto)
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleAction(false)}
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Send className="w-4 h-4" />
+                  {isPreparatoryReadingOnly
+                    ? `Registrar leitura até p. ${parsedOrigin ?? '—'}`
+                    : 'Registrar sessão concluída'}
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleAction(true)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <AlertOctagon className="w-3.5 h-3.5 text-[#B45309]" />
+                  Salvar como parada parcial
+                </button>
+              </>
+            )}
           </div>
 
           {closeStatus && (
             <div
-              className={`p-3.5 rounded border text-xs leading-relaxed ${
+              className={`p-4 rounded border text-xs leading-relaxed space-y-3 ${
                 closeStatus.wasDuplicate
                   ? 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]'
                   : 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
               }`}
             >
-              <div className="font-semibold mb-1">
-                {closeStatus.wasDuplicate ? 'Reenvio idempotente bloqueado' : 'Diário atualizado'}
+              <div>
+                <div className="font-semibold mb-1">
+                  {closeStatus.wasDuplicate ? 'Reenvio idempotente bloqueado' : 'Diário atualizado'}
+                </div>
+                <p>{closeStatus.message}</p>
               </div>
-              <p>{closeStatus.message}</p>
+              {!closeStatus.wasDuplicate && (
+                <button
+                  type="button"
+                  onClick={onBackToToday}
+                  className="px-3.5 py-2 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534] whitespace-nowrap"
+                >
+                  Voltar para Hoje e ver próximo passo
+                </button>
+              )}
             </div>
           )}
 
@@ -643,7 +1302,8 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </p>
           )}
         </div>
-      </div>
+      )}
     </div>
   );
 };
+

@@ -327,9 +327,12 @@ function MainApp() {
   const handleSubmitSessionClose = async (input: {
     idempotencyKey: string;
     partial: boolean;
+    completedReadingMilestone?: boolean;
     netMinutes: number;
     originPage: number | null;
     physicalPage: number | null;
+    nextOriginPage?: number | null;
+    nextPhysicalPage?: number | null;
     questionsAttempted: number;
     questionsCorrect: number;
     confidence: ConfidenceLevel;
@@ -357,6 +360,11 @@ function MainApp() {
       correctCount: input.questionsCorrect,
       totalAttempted: input.questionsAttempted,
       summary: input.summary,
+      payload: {
+        nextOriginPage: input.nextOriginPage ?? null,
+        nextPhysicalPage: input.nextPhysicalPage ?? null,
+        completedReadingMilestone: Boolean(input.completedReadingMilestone),
+      },
     });
 
     const { nextState, wasDuplicate } = await commitEventWithSync(event);
@@ -366,8 +374,8 @@ function MainApp() {
 
     const updatedCursor = nextState.frontCursors[activePlan.frontId];
     const nextSummary = input.partial
-      ? `Próxima retomada salva exatamente em ${updatedCursor.currentTopicId} (${input.resumeNote}).`
-      : `Próximo trecho da frente: ${updatedCursor.currentTopicId}. Revisão "Mesma noite" agendada.`;
+      ? `Próxima retomada salva em ${updatedCursor.currentTopicId}${updatedCursor.resumeOriginPage ? ` (p. ${updatedCursor.resumeOriginPage})` : ''}.`
+      : `Próximo trecho da frente: ${updatedCursor.currentTopicId}${updatedCursor.resumeOriginPage ? ` (p. ${updatedCursor.resumeOriginPage})` : ''}. Revisão "Mesma noite" agendada.`;
 
     return { wasDuplicate: false, nextSummary };
   };
@@ -741,6 +749,7 @@ function MainApp() {
             hasDriveToken={hasDriveToken}
             onAuthorizeDrive={handleAuthorizeDrive}
             onLocalPdfLoaded={handleLocalPdfLoaded}
+            onRecordReview={handleRecordReview}
             onSubmitSessionClose={handleSubmitSessionClose}
             onPassGateVerification={handlePassGateVerification}
             onStudyRemediationFirst={handleStudyRemediationFirst}

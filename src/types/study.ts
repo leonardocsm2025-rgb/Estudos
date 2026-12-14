@@ -349,6 +349,34 @@ export interface GatekeeperResult {
   verificationPrompt: string;
 }
 
+export type SessionExecutionMode =
+  | 'revisao_leitura_questoes'
+  | 'leitura_preparatoria'
+  | 'revisao_e_pratica';
+
+export interface SessionReadingRange {
+  startOriginPage: number;
+  endOriginPage: number;
+  startPhysicalPage: number | null;
+  endPhysicalPage: number | null;
+  pagesCount: number;
+  minutes: number;
+  sectionTitle: string;
+  materialTotalOriginPages: number;
+  theoryEndOriginPage: number;
+  physicalExplanation: string;
+  rationaleText: string;
+}
+
+export interface SessionPracticePlan {
+  questionsCount: number;
+  minutes: number;
+  targetOriginPage: number | null;
+  targetPhysicalPage: number | null;
+  answersPhysicalPage: number | null;
+  reasonIfSkipped: string | null;
+}
+
 export interface ActiveSessionPlan {
   idempotencyKey: string;
   requestedMinutes: number;
@@ -364,6 +392,10 @@ export interface ActiveSessionPlan {
   physicalPage: number | null;
   videoCode: string | null;
   objective: string;
+  sessionMode: SessionExecutionMode;
+  reviewBudgetMinutes: number;
+  readingRange: SessionReadingRange | null;
+  practicePlan: SessionPracticePlan | null;
   dueReviewsIncluded: ReviewScheduleItem[];
   recommendedQuestions: QuestionRecord[];
   minPracticeTarget: number;
@@ -375,3 +407,4 @@ export interface ActiveSessionPlan {
     description: string;
   }[];
 }
+

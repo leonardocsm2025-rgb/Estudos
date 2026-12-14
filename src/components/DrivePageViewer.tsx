@@ -20,6 +20,10 @@ interface DrivePageViewerProps {
   physicalPage: number | null;
   originPage?: number | null;
   materialCode?: string | null;
+  targetEndPhysicalPage?: number | null;
+  targetEndOriginPage?: number | null;
+  rangeCaption?: string | null;
+  onPageChange?: (physicalPage: number) => void;
   driveMappings: DriveFileMapping[];
   hasDriveToken: boolean;
   onAuthorizeDrive: () => void;
@@ -32,6 +36,10 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
   physicalPage,
   originPage,
   materialCode,
+  targetEndPhysicalPage,
+  targetEndOriginPage,
+  rangeCaption,
+  onPageChange,
   driveMappings,
   hasDriveToken,
   onAuthorizeDrive,
@@ -108,6 +116,19 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
     );
   }
 
+  const goToPhysicalPage = (nextPage: number) => {
+    const clamped = Math.max(1, nextPage);
+    setCurrentPhysicalPage(clamped);
+    onPageChange?.(clamped);
+  };
+
+  const relativeOriginPage =
+    originPage && physicalPage
+      ? Math.max(1, originPage + (currentPhysicalPage - physicalPage))
+      : originPage ?? null;
+  const reachedTargetEnd =
+    Boolean(targetEndPhysicalPage) && currentPhysicalPage >= (targetEndPhysicalPage ?? 0);
+
   return (
     <div className="border border-[#E5E7EB] rounded-lg bg-white overflow-hidden">
       {/* Toolbar */}
@@ -115,16 +136,17 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
         <div className="text-xs text-[#111827] font-mono tabular-nums">
           Vol. {volumeCode}
           {materialCode ? ` · ${materialCode}` : ''}
-          {originPage ? ` · p. origem ${originPage}` : ''}
+          {relativeOriginPage ? ` · p. apostila ${relativeOriginPage}` : ''}
+          {targetEndOriginPage ? ` (meta até p. ${targetEndOriginPage})` : ''}
           {` · p. física ${currentPhysicalPage}`}
           {totalPages ? ` / ${totalPages}` : ''}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             disabled={currentPhysicalPage <= 1 || !isAvailable}
-            onClick={() => setCurrentPhysicalPage((p) => Math.max(1, p - 1))}
+            onClick={() => goToPhysicalPage(currentPhysicalPage - 1)}
             className="p-1.5 rounded border border-[#E5E7EB] bg-white text-[#111827] disabled:opacity-40 hover:bg-[#FAF9F6]"
             title="Página física anterior"
           >
@@ -133,7 +155,7 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
           <button
             type="button"
             disabled={!isAvailable}
-            onClick={() => setCurrentPhysicalPage((p) => p + 1)}
+            onClick={() => goToPhysicalPage(currentPhysicalPage + 1)}
             className="p-1.5 rounded border border-[#E5E7EB] bg-white text-[#111827] disabled:opacity-40 hover:bg-[#FAF9F6]"
             title="Próxima página física"
           >
@@ -159,7 +181,7 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
             <button
               type="button"
               onClick={() => setShowText((v) => !v)}
-              className="px-2 py-1 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#FAF9F6] inline-flex items-center gap-1"
+              className="px-2 py-1 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#FAF9F6] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <FileText className="w-3.5 h-3.5" />
               {showText ? 'Ocultar texto' : 'Ver texto extraído'}
@@ -167,6 +189,17 @@ export const DrivePageViewer: React.FC<DrivePageViewerProps> = ({
           )}
         </div>
       </div>
+
+      {(rangeCaption || reachedTargetEnd) && (
+        <div className="px-4 py-2 bg-[#FAF9F6] border-b border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2 text-xs">
+          {rangeCaption && <span className="text-[#374151]">{rangeCaption}</span>}
+          {reachedTargetEnd && (
+            <span className="font-medium text-[#15803D]">
+              Meta de leitura atingida — você pode avançar para a próxima etapa.
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Viewer Body */}
       <div className="p-4 bg-[#FAF9F6] flex flex-col items-center justify-center min-h-[300px]">
