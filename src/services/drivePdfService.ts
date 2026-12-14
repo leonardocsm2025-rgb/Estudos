@@ -184,6 +184,21 @@ export async function ensureVolumeBytes(
   const cached = volumeBytesCache.get(volumeCode);
   if (cached) return cached;
 
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await caches.open('estudos-trt-pdf-cache-v1');
+      const response = await cache.match(`/volume-${volumeCode}.pdf`);
+      if (response) {
+        const buf = await response.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        volumeBytesCache.set(volumeCode, bytes);
+        return bytes;
+      }
+    } catch {
+      // Fallback
+    }
+  }
+
   const mapping = mappings.find((m) => m.volumeCode === volumeCode);
   const token = getInMemoryDriveToken();
 
@@ -206,6 +221,19 @@ export async function ensureVolumeBytes(
   const buf = await res.arrayBuffer();
   const bytes = new Uint8Array(buf);
   volumeBytesCache.set(volumeCode, bytes);
+
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    try {
+      const cache = await caches.open('estudos-trt-pdf-cache-v1');
+      const cacheResp = new Response(bytes, {
+        headers: { 'Content-Type': 'application/pdf' },
+      });
+      await cache.put(`/volume-${volumeCode}.pdf`, cacheResp);
+    } catch {
+      // Ignore
+    }
+  }
+
   return bytes;
 }
 

@@ -94,9 +94,26 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   onStudyRemediationFirst,
   onBackToToday,
 }) => {
-  // Stopwatch state
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  // Stopwatch state with localStorage recovery against accidental tab close
+  const [elapsedSeconds, setElapsedSeconds] = useState(() => {
+    if (!plan) return 0;
+    try {
+      const saved = localStorage.getItem(`estudos_trt_timer_${plan.idempotencyKey}`);
+      return saved ? Number(saved) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [running, setRunning] = useState(false);
+
+  useEffect(() => {
+    if (!plan) return;
+    try {
+      localStorage.setItem(`estudos_trt_timer_${plan.idempotencyKey}`, String(elapsedSeconds));
+    } catch {
+      // Ignore
+    }
+  }, [elapsedSeconds, plan]);
 
   // Interactive step-by-step stage state
   const [currentStage, setCurrentStage] = useState<SessionStage>('leitura');
