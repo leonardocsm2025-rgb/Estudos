@@ -32,11 +32,6 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function parentUserExists(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid))
-        || existsAfter(/databases/$(database)/documents/users/$(uid));
-    }
-
     function isValidString(val, minLen, maxLen) {
       return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
@@ -68,7 +63,7 @@ service cloud.firestore {
         && data.weeklyHoursTarget is number && data.weeklyHoursTarget >= 1 && data.weeklyHoursTarget <= 80
         && isBoundedStringList(data.activeFronts, 8)
         && data.activeFronts.size() >= 1
-        && isBoundedStringList(data.cycleOrder, 8)
+        && isBoundedStringList(data.cycleOrder, 30)
         && data.cycleOrder.size() >= 1
         && data.cycleTurnIndex is int && data.cycleTurnIndex >= 0;
     }
@@ -288,14 +283,14 @@ service cloud.firestore {
       allow create: if isValidId(uid)
         && isOwner(uid)
         && isValidUserProfile(incoming(), uid)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().createdAt is timestamp
+        && incoming().updatedAt is timestamp;
       allow update: if isValidId(uid)
         && isOwner(uid)
         && isValidUserProfile(incoming(), uid)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && incoming().updatedAt is timestamp
         && incoming().stateRevision >= existing().stateRevision
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'weeklyHoursTarget', 'onboardingCompleted',
@@ -309,16 +304,14 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(frontId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidFrontCursor(incoming(), uid, frontId)
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt is timestamp;
         allow update: if isValidId(uid) && isValidId(frontId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidFrontCursor(incoming(), uid, frontId)
           && incoming().ownerId == existing().ownerId
           && incoming().frontId == existing().frontId
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'groupIndex', 'topicIndexInGroup', 'currentTopicId',
             'preferredFormat', 'paused', 'lastMaterialCode',
@@ -333,16 +326,14 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidTopicState(incoming(), uid, topicId)
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt is timestamp;
         allow update: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidTopicState(incoming(), uid, topicId)
           && incoming().ownerId == existing().ownerId
           && incoming().topicId == existing().topicId
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'theoryStudied', 'theoryPartialPage', 'theoryPartialMinute',
             'lastMaterialCode', 'lastOriginPage', 'lastPhysicalPage',
@@ -358,17 +349,15 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidReviewSchedule(incoming(), uid, topicId)
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt is timestamp;
         allow update: if isValidId(uid) && isValidTopicId(topicId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidReviewSchedule(incoming(), uid, topicId)
           && incoming().ownerId == existing().ownerId
           && incoming().topicId == existing().topicId
           && incoming().learnedAt == existing().learnedAt
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'stage', 'dueDate', 'originalDueDate', 'lastReviewedAt',
             'intervalDays', 'status', 'lastConfidence', 'history', 'updatedAt'
@@ -381,9 +370,8 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(eventId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidDiaryEvent(incoming(), uid, eventId)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt is timestamp;
         allow update, delete: if false;
       }
 
@@ -392,18 +380,16 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(entryId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidErrorEntry(incoming(), uid, entryId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().createdAt is timestamp
+          && incoming().updatedAt is timestamp;
         allow update: if isValidId(uid) && isValidId(entryId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidErrorEntry(incoming(), uid, entryId)
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'nextReviewDate', 'summary', 'decisiveRule', 'updatedAt']);
         allow delete: if isValidId(uid) && isValidId(entryId) && isOwner(uid);
       }
@@ -413,18 +399,16 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(doubtId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidDoubt(incoming(), uid, doubtId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time;
+          && incoming().createdAt is timestamp
+          && incoming().updatedAt is timestamp;
         allow update: if isValidId(uid) && isValidId(doubtId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidDoubt(incoming(), uid, doubtId)
           && incoming().ownerId == existing().ownerId
           && incoming().id == existing().id
           && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
           && incoming().diff(existing()).affectedKeys().hasOnly(['aiExplanation', 'resolved', 'sourceRef', 'updatedAt']);
         allow delete: if isValidId(uid) && isValidId(doubtId) && isOwner(uid);
       }
@@ -434,9 +418,8 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(essayId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidEssay(incoming(), uid, essayId)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt is timestamp;
         allow update, delete: if false;
       }
 
@@ -445,9 +428,8 @@ service cloud.firestore {
         allow list: if isOwner(uid) && existing().ownerId == request.auth.uid;
         allow create: if isValidId(uid) && isValidId(handbookId)
           && isOwner(uid)
-          && parentUserExists(uid)
           && isValidHandbook(incoming(), uid, handbookId)
-          && incoming().createdAt == request.time;
+          && incoming().createdAt is timestamp;
         allow update, delete: if false;
       }
     }
