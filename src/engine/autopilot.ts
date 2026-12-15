@@ -442,15 +442,23 @@ export function buildGuidedSessionPlan(
 
   if (format !== 'video' && mat && effectiveOriginPage !== null) {
     const theoryEndOriginPage = getTheoryEndOriginPage(mat);
+    const materialTheoryAlreadyDone = Object.values(state.topicProgress).some(
+      (p) =>
+        p.lastMaterialCode === mat.code &&
+        (p.theoryStudied || (p.lastOriginPage ?? 0) >= theoryEndOriginPage),
+    );
     const alreadyReadAllTheory =
-      Boolean(currentTopicProg?.theoryStudied) || effectiveOriginPage > theoryEndOriginPage;
+      Boolean(currentTopicProg?.theoryStudied) ||
+      effectiveOriginPage > theoryEndOriginPage ||
+      materialTheoryAlreadyDone;
 
     if (alreadyReadAllTheory) {
       sessionMode = 'revisao_e_pratica';
-      const questionsCount = Math.max(1, totalFiveMinUnits);
+      const questionsCount = Math.max(3, totalFiveMinUnits);
+      const practiceMinutes = questionsCount * MINUTES_PER_QUESTION;
       practicePlan = {
         questionsCount,
-        minutes: remainingMinutes,
+        minutes: practiceMinutes,
         targetOriginPage: mat.practiceStartOriginPage,
         targetPhysicalPage: mat.practiceStartVolumePage,
         answersPhysicalPage: mat.answersStartVolumePage,
@@ -458,28 +466,18 @@ export function buildGuidedSessionPlan(
       };
     } else {
       const pagesLeftInTheory = Math.max(1, theoryEndOriginPage - effectiveOriginPage + 1);
-      const sections = parseMaterialSections(mat).filter(
-        (s) => !/quest[õo]es|refer[eê]ncias|gloss[aá]rio|anexo/i.test(s.title),
-      );
-      const nextSection = sections.find((s) => s.startPage > effectiveOriginPage);
-      const sectionEndPage = nextSection ? nextSection.startPage - 1 : theoryEndOriginPage;
-      const pagesToFinishSection = Math.max(1, sectionEndPage - effectiveOriginPage + 1);
-      const canFinishSection = totalFiveMinUnits >= pagesToFinishSection + 3;
+      // Exige concluir TODA a teoria da parte/capítulo (até theoryEndOriginPage) antes de liberar questões
+      const canFinishChapterTheory = totalFiveMinUnits >= pagesLeftInTheory + 3;
 
-      // Ensure the chapter or section is studied in its entirety before practice questions are introduced
-      const needsPreparatoryReading =
-        !canFinishSection ||
-        (totalFiveMinUnits < 5 && pagesLeftInTheory >= totalFiveMinUnits) ||
-        (pagesToFinishSection >= 4 && pagesLeftInTheory >= totalFiveMinUnits);
-
-      if (needsPreparatoryReading) {
+      if (!canFinishChapterTheory) {
         sessionMode = 'leitura_preparatoria';
-        const pagesToRead = Math.min(pagesLeftInTheory, Math.min(pagesToFinishSection, totalFiveMinUnits));
+        const pagesToRead = Math.min(pagesLeftInTheory, totalFiveMinUnits);
         const readingMinutes = pagesToRead * MINUTES_PER_PAGE + remainderBuffer;
         const endOriginPage = effectiveOriginPage + pagesToRead - 1;
         const startPhysicalPage = calculatePhysicalPage(mat.code, effectiveOriginPage);
         const endPhysicalPage = calculatePhysicalPage(mat.code, endOriginPage);
         const sectionTitle = describeSectionsInRange(mat, effectiveOriginPage, endOriginPage);
+        const finishesTheoryHere = endOriginPage >= theoryEndOriginPage;
 
         readingRange = {
           startOriginPage: effectiveOriginPage,
@@ -496,42 +494,27 @@ export function buildGuidedSessionPlan(
             effectiveOriginPage,
             startPhysicalPage,
           ),
-          rationaleText: `Leitura integral de base (${pagesToRead} págs × 5 min = ${readingMinutes} min). O conteúdo do capítulo/parte deve ser estudado em sua totalidade antes de iniciar a bateria de questões.`,
+          rationaleText: finishesTheoryHere
+            ? `Conclusão integral da teoria da parte (${pagesToRead} págs × 5 min = ${readingMinutes} min, até p. ${endOriginPage} de ${theoryEndOriginPage}). Na próxima sessão o sistema liberará as questões.`
+            : `Leitura integral de base (${pagesToRead} págs × 5 min = ${readingMinutes} min, até p. ${endOriginPage} de ${theoryEndOriginPage}). Toda a teoria do capítulo será concluída antes de abrir a bateria de questões.`,
         };
 
-        const leftoverUnits = Math.max(0, totalFiveMinUnits - pagesToRead);
-        if (canFinishSection && leftoverUnits >= 3) {
-          const pMinutes = leftoverUnits * MINUTES_PER_QUESTION;
-          sessionMode = 'revisao_leitura_questoes';
-          practicePlan = {
-            questionsCount: leftoverUnits,
-            minutes: pMinutes,
-            targetOriginPage: mat.practiceStartOriginPage,
-            targetPhysicalPage: mat.practiceStartVolumePage,
-            answersPhysicalPage: mat.answersStartVolumePage,
-            reasonIfSkipped: null,
-          };
-        } else {
-          practicePlan = {
-            questionsCount: 0,
-            minutes: 0,
-            targetOriginPage: mat.practiceStartOriginPage,
-            targetPhysicalPage: mat.practiceStartVolumePage,
-            answersPhysicalPage: mat.answersStartVolumePage,
-            reasonIfSkipped: `Estudo integral da teoria (${sectionTitle}): dedicamos ${readingMinutes} min à leitura até a p. ${endOriginPage} para absorver todo o capítulo antes de resolver as questões.`,
-          };
-        }
+        practicePlan = {
+          questionsCount: 0,
+          minutes: 0,
+          targetOriginPage: mat.practiceStartOriginPage,
+          targetPhysicalPage: mat.practiceStartVolumePage,
+          answersPhysicalPage: mat.answersStartVolumePage,
+          reasonIfSkipped: finishesTheoryHere
+            ? `Você concluirá toda a teoria de ${mat.code} nesta sessão (p. ${theoryEndOriginPage}). A bateria completa de questões será liberada na próxima sessão.`
+            : `Faltam ${pagesLeftInTheory} páginas (pp. ${effectiveOriginPage}–${theoryEndOriginPage}) para concluir toda a teoria de ${mat.code}. Dedicamos ${readingMinutes} min à leitura até a p. ${endOriginPage} antes de iniciar as questões.`,
+        };
       } else {
         sessionMode = 'revisao_leitura_questoes';
-        const idealPracticeUnits = Math.max(
-          3,
-          Math.min(6, Math.round(totalFiveMinUnits * 0.45)),
-        );
-        const maxReadingUnits = Math.max(1, totalFiveMinUnits - idealPracticeUnits);
-        const pagesToRead = Math.min(pagesLeftInTheory, maxReadingUnits);
+        const pagesToRead = pagesLeftInTheory;
         const readingMinutes = pagesToRead * MINUTES_PER_PAGE + remainderBuffer;
-        const practiceMinutes = Math.max(0, remainingMinutes - readingMinutes);
-        const questionsCount = Math.floor(practiceMinutes / MINUTES_PER_QUESTION);
+        const practiceMinutes = Math.max(15, remainingMinutes - readingMinutes);
+        const questionsCount = Math.max(3, Math.floor(practiceMinutes / MINUTES_PER_QUESTION));
         const endOriginPage = effectiveOriginPage + pagesToRead - 1;
         const startPhysicalPage = calculatePhysicalPage(mat.code, effectiveOriginPage);
         const endPhysicalPage = calculatePhysicalPage(mat.code, endOriginPage);
@@ -552,7 +535,7 @@ export function buildGuidedSessionPlan(
             effectiveOriginPage,
             startPhysicalPage,
           ),
-          rationaleText: `${pagesToRead} página${pagesToRead > 1 ? 's' : ''} a 5 min/pág (${readingMinutes} min) + ${questionsCount} questões a 5 min/questão (${practiceMinutes} min).`,
+          rationaleText: `Conclusão da teoria (${pagesToRead} pág${pagesToRead > 1 ? 's' : ''} × 5 min = ${readingMinutes} min, fechando p. ${theoryEndOriginPage}) + ${questionsCount} questões × 5 min (${practiceMinutes} min).`,
         };
 
         practicePlan = {

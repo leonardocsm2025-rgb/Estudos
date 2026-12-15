@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Eye, HelpCircle, RotateCcw, ShieldCheck } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  HelpCircle,
+  RefreshCw,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { TOPIC_BY_ID } from '../data/canonicalRegistry';
 import { FRONT_METADATA } from '../data/canonicalRules';
 import {
@@ -7,21 +15,37 @@ import {
   getGuidedReviewQueue,
   getReviewStageLabel,
 } from '../engine/spacedRepetition';
-import type { ConfidenceLevel, ReviewScheduleItem, UserStudyState } from '../types/study';
+import {
+  findSavedCondensedReview,
+  generateAndSaveCondensedReview,
+} from '../services/reviewSummaryHelper';
+import type {
+  ConfidenceLevel,
+  DriveFileMapping,
+  GeneratedHandbook,
+  ReviewScheduleItem,
+  UserStudyState,
+} from '../types/study';
 
 interface GuidedReviewViewProps {
   state: UserStudyState;
+  driveMappings: DriveFileMapping[];
   onRecordReview: (input: {
     item: ReviewScheduleItem;
     confidence: ConfidenceLevel;
     correct: boolean;
     note: string;
   }) => Promise<{ nextDueDate: string; stageLabel: string; needsVariedPractice: boolean }>;
+  onSaveHandbook?: (handbook: GeneratedHandbook) => Promise<void>;
+  onEnsureHandbooksLoaded?: () => Promise<void>;
 }
 
 export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
   state,
+  driveMappings,
   onRecordReview,
+  onSaveHandbook,
+  onEnsureHandbooksLoaded,
 }) => {
   const bucket = getGuidedReviewQueue(state);
   const currentCard = bucket.allDue[0] ?? null;
@@ -30,6 +54,48 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
   const [note, setNote] = useState('');
   const [lastOutcomeMsg, setLastOutcomeMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const [summaryLoading, setSummaryLoading] = useState(false);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const [localGeneratedMap, setLocalGeneratedMap] = useState<
+    Record<string, { markdownContent: string; createdAt: string }>
+  >({});
+
+  useEffect(() => {
+    void onEnsureHandbooksLoaded?.();
+  }, [onEnsureHandbooksLoaded]);
+
+  const savedSummary = currentCard
+    ? localGeneratedMap[currentCard.topicId] ??
+      findSavedCondensedReview(state, currentCard.topicId)
+    : null;
+
+  const handleGenerateSummary = async () => {
+    if (!currentCard || summaryLoading) return;
+    setSummaryLoading(true);
+    setSummaryError(null);
+    try {
+      const res = await generateAndSaveCondensedReview({
+        state,
+        item: currentCard,
+        driveMappings,
+        onSaveHandbook,
+      });
+      setLocalGeneratedMap((prev) => ({
+        ...prev,
+        [currentCard.topicId]: res,
+      }));
+      setRevealed(true);
+    } catch (err) {
+      setSummaryError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao gerar síntese condensada 80/20.',
+      );
+    } finally {
+      setSummaryLoading(false);
+    }
+  };
 
   const handleGrade = async (confidence: ConfidenceLevel, correct: boolean) => {
     if (!currentCard || saving) return;
@@ -46,6 +112,7 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
       );
       setRevealed(false);
       setNote('');
+      setSummaryError(null);
     } finally {
       setSaving(false);
     }
@@ -55,10 +122,10 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
       <div className="space-y-1">
         <h1 className="font-serif text-3xl font-semibold text-[#111827]">
-          Revisão espaçada guiada
+          Revisão espaçada guiada & Síntese 80/20
         </h1>
         <p className="text-sm text-[#4B5563]">
-          Recordação ativa com gabarito oculto antes da tentativa. Erro reagenda em D+2, insegurança/consulta em D+3 e conclusão tardia preserva intervalo mínimo de +2 dias.
+          Recordação ativa sem consulta prévia, acompanhada da teoria mínima condensada por IA (80/20) para fixar o que resolve a maior parte das questões.
         </p>
       </div>
 
@@ -94,18 +161,36 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
 
                 <div className="p-4 rounded bg-[#FAF9F6] border border-[#E5E7EB] text-sm text-[#374151] leading-relaxed">
                   <strong>Desafio de recordação ativa (sem consultar ainda):</strong>{' '}
-                  Explique em voz alta ou mentalmente os critérios principais, exceções e a aplicação em prova deste ponto antes de revelar a localização e gabarito-base.
+                  Explique em voz alta ou mentalmente os critérios principais, exceções e a aplicação em prova deste ponto antes de revelar a localização e a síntese 80/20.
                 </div>
 
                 {!revealed ? (
-                  <button
-                    type="button"
-                    onClick={() => setRevealed(true)}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554]"
-                  >
-                    <Eye className="w-4 h-4" />
-                    Revelar fonte e resposta-base
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setRevealed(true)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+                    >
+                      <Eye className="w-4 h-4" />
+                      {savedSummary
+                        ? 'Revelar fonte e síntese 80/20 salva'
+                        : 'Revelar fonte e resposta-base'}
+                    </button>
+
+                    {!savedSummary && (
+                      <button
+                        type="button"
+                        disabled={summaryLoading}
+                        onClick={() => void handleGenerateSummary()}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        <Sparkles className="w-4 h-4 text-[#1E3A8A]" />
+                        {summaryLoading
+                          ? 'Gerando síntese 80/20...'
+                          : 'Gerar síntese mínima 80/20 (IA)'}
+                      </button>
+                    )}
+                  </div>
                 ) : (
                   <div className="space-y-5 pt-2">
                     <div className="p-4 rounded bg-[#F1F5F9] border border-[#E5E7EB] space-y-2 text-xs text-[#111827]">
@@ -115,6 +200,52 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
                       <div>
                         <strong>Prática associada:</strong> {topic?.pratica || '—'}
                       </div>
+                    </div>
+
+                    {/* Condensed 80/20 AI Review Panel */}
+                    <div className="p-5 rounded-lg border border-[#E5E7EB] bg-[#FAF9F6] space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-[#1E3A8A]">
+                            Síntese Condensada 80/20 (Teoria Mínima de Prova)
+                          </div>
+                          <div className="text-[11px] text-[#6B7280]">
+                            {savedSummary
+                              ? `Salva em ${formatDateBr(savedSummary.createdAt)} · reaproveitada sem custo de IA`
+                              : 'Condensa núcleo essencial, exceções, armadilhas de banca e auto-checagem em 60s.'}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={summaryLoading}
+                          onClick={() => void handleGenerateSummary()}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#1E3A8A]/30 bg-white text-xs font-medium text-[#1E3A8A] hover:bg-[#F1F5F9] disabled:opacity-60 whitespace-nowrap shrink-0 self-start sm:self-auto"
+                        >
+                          {savedSummary ? (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" />
+                          )}
+                          {summaryLoading
+                            ? 'Gerando síntese 80/20...'
+                            : savedSummary
+                              ? 'Refazer síntese 80/20 com IA'
+                              : 'Gerar síntese 80/20 com IA'}
+                        </button>
+                      </div>
+
+                      {summaryError && (
+                        <div className="p-3 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                          {summaryError}
+                        </div>
+                      )}
+
+                      {savedSummary && (
+                        <div className="p-4 rounded bg-white border border-[#E5E7EB] text-sm text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[72ch]">
+                          {savedSummary.markdownContent}
+                        </div>
+                      )}
                     </div>
 
                     <input
@@ -130,7 +261,7 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
                         type="button"
                         disabled={saving}
                         onClick={() => handleGrade('seguro', true)}
-                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534]"
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded bg-[#15803D] text-white text-xs font-medium hover:bg-[#166534] whitespace-nowrap"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         Seguro e acertei (avançar)
@@ -140,7 +271,7 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
                         type="button"
                         disabled={saving}
                         onClick={() => handleGrade('inseguro', true)}
-                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#D97706] bg-[#FFFBEB] text-[#92400E] text-xs font-medium hover:bg-[#FEF3C7]"
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#D97706] bg-[#FFFBEB] text-[#92400E] text-xs font-medium hover:bg-[#FEF3C7] whitespace-nowrap"
                       >
                         <HelpCircle className="w-4 h-4" />
                         Inseguro / chute (+3 dias)
@@ -150,7 +281,7 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
                         type="button"
                         disabled={saving}
                         onClick={() => handleGrade('consulta', true)}
-                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] text-xs font-medium hover:bg-[#E2E8F0]"
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] text-xs font-medium hover:bg-[#E2E8F0] whitespace-nowrap"
                       >
                         <ShieldCheck className="w-4 h-4" />
                         Consultei material (+3 dias)
@@ -160,7 +291,7 @@ export const GuidedReviewView: React.FC<GuidedReviewViewProps> = ({
                         type="button"
                         disabled={saving}
                         onClick={() => handleGrade('erro', false)}
-                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium hover:bg-[#FEE2E2]"
+                        className="flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium hover:bg-[#FEE2E2] whitespace-nowrap"
                       >
                         <RotateCcw className="w-4 h-4" />
                         Errei (+2 dias e Caderno)

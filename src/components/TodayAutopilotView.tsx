@@ -2,14 +2,17 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   CheckCircle2,
   Clock,
   FolderSync,
   History,
   Play,
+  PlusCircle,
   ShieldCheck,
 } from 'lucide-react';
 import { FRONT_METADATA } from '../data/canonicalRules';
+import { computeEstudeiAnalytics } from '../engine/analytics';
 import { computeConsolidatedMetrics, getNextEligibleFront } from '../engine/autopilot';
 import { formatDateBr, getGuidedReviewQueue } from '../engine/spacedRepetition';
 import type { FrontId, UserStudyState } from '../types/study';
@@ -23,6 +26,7 @@ interface TodayAutopilotViewProps {
   onStartCommand: (command: string, overrideFrontId?: FrontId) => void;
   onNavigate: (section: AppSection) => void;
   onAuthorizeDrive: () => void;
+  onOpenManualStudy: () => void;
 }
 
 export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
@@ -33,9 +37,11 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
   onStartCommand,
   onNavigate,
   onAuthorizeDrive,
+  onOpenManualStudy,
 }) => {
   const [commandInput, setCommandInput] = useState('Continuar. Tenho 55 minutos');
   const metrics = computeConsolidatedMetrics(state);
+  const analytics = computeEstudeiAnalytics(state);
   const reviewQueue = getGuidedReviewQueue(state);
   const nextFront = getNextEligibleFront(state);
   const nextFrontMeta = FRONT_METADATA[nextFront];
@@ -95,26 +101,88 @@ export const TodayAutopilotView: React.FC<TodayAutopilotViewProps> = ({
         </form>
 
         {/* Quick Time Chips (functional interactive buttons, not decorative pills) */}
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-[#6B7280] mr-1">Atalhos rápidos:</span>
-          {[
-            { label: 'Sessão padrão (55 min)', cmd: 'Continuar. Tenho 55 minutos' },
-            { label: 'Sessão média (45 min)', cmd: 'Continuar. Tenho 45 minutos' },
-            { label: 'Sessão curta (25 min)', cmd: 'Continuar. Tenho 25 minutos' },
-            { label: 'Testar bloqueio G28 p. 43', cmd: 'Quero ir direto à p. 43 de G28' },
-          ].map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => {
-                setCommandInput(preset.cmd);
-                onStartCommand(preset.cmd);
-              }}
-              className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] transition-colors"
-            >
-              {preset.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[#6B7280] mr-1">Atalhos rápidos:</span>
+            {[
+              { label: 'Sessão padrão (55 min)', cmd: 'Continuar. Tenho 55 minutos' },
+              { label: 'Sessão média (45 min)', cmd: 'Continuar. Tenho 45 minutos' },
+              { label: 'Sessão curta (25 min)', cmd: 'Continuar. Tenho 25 minutos' },
+              { label: 'Testar bloqueio G28 p. 43', cmd: 'Quero ir direto à p. 43 de G28' },
+            ].map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  setCommandInput(preset.cmd);
+                  onStartCommand(preset.cmd);
+                }}
+                className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] transition-colors whitespace-nowrap"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenManualStudy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#1E3A8A]/30 bg-white text-[#1E3A8A] font-medium hover:bg-[#EFF6FF] transition-colors whitespace-nowrap shrink-0"
+          >
+            <PlusCircle className="w-3.5 h-3.5" />
+            Registrar estudo avulso
+          </button>
+        </div>
+      </section>
+
+      {/* Estudei Compact Summary Card (Consistency, Weekly Goal, Weak Spots) */}
+      <section className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 flex-1">
+          <div>
+            <div className="text-xs text-[#6B7280]">Constância ativa</div>
+            <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#111827]">
+              {analytics.currentStreakDays}{' '}
+              <span className="text-xs font-normal text-[#6B7280]">
+                {analytics.currentStreakDays === 1 ? 'dia seguido' : 'dias seguidos'} · recorde {analytics.bestStreakDays}d
+              </span>
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs text-[#6B7280]">
+              <span>Meta semanal</span>
+              <span className="font-mono tabular-nums text-[#111827]">
+                {analytics.currentWeekHours.toFixed(1)}h / {analytics.weeklyTargetHours}h ({analytics.weeklyGoalPercent}%)
+              </span>
+            </div>
+            <div className="mt-2 h-2 w-full rounded bg-[#F1F5F9] overflow-hidden">
+              <div
+                className="h-full bg-[#1E3A8A]"
+                style={{ width: `${Math.min(100, analytics.weeklyGoalPercent)}%` }}
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="text-xs text-[#6B7280]">Mapa de pontos fracos</div>
+            <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#111827]">
+              {analytics.weakSpotsMap.length}{' '}
+              <span className="text-xs font-normal text-[#6B7280]">
+                tópico(s) · {analytics.criticalWeakCount} crítico(s)
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('estatisticas')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-[#FAF9F6] text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] whitespace-nowrap"
+          >
+            <BarChart3 className="w-3.5 h-3.5 text-[#1E3A8A]" />
+            Ver Estatísticas
+          </button>
         </div>
       </section>
 

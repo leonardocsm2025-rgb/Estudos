@@ -167,7 +167,7 @@ export async function generateHandbookMethod06(input: {
 }) {
   const ai = getClient();
   const prompt = [
-    'Gere uma apostila de estudo estruturada pelo Método 06 (TRT 4.0) em Português Brasileiro, sem inventar leis, artigos ou julgados fora do que consta nas fontes enviadas ou consolidadas.',
+    'Gere uma apostila de estudo estruturada pelo Método 06 (Estudos TRT 4.1) em Português Brasileiro, sem inventar leis, artigos ou julgados fora do que consta nas fontes enviadas ou consolidadas.',
     `Disciplina: ${input.frontLabel}`,
     `Ponto canônico: ${input.topicId} — ${input.topicTitle}`,
     `Localização e fontes: ${input.sourcesDesc}`,
@@ -323,3 +323,53 @@ export async function explainDoubt(input: {
     explanation: response.text ?? '',
   };
 }
+
+export async function generateCondensedReview(input: {
+  topicId: string;
+  topicTitle: string;
+  frontLabel: string;
+  localizacao: string;
+  stageLabel?: string;
+  errorNotes?: string[];
+  excerptText?: string;
+  pdfSliceBase64?: string | null;
+}) {
+  const ai = getClient();
+  const prompt = [
+    'Atue como preceptor especialista no concurso Técnico Judiciário – Área Administrativa (TJAA) do TRT da 3ª Região.',
+    'Objetivo: gerar a TEORIA MÍNIMA CONDENSADA (Princípio 80/20) para revisão rápida — o núcleo enxuto de regras, conceitos, artigos e exceções que resolve a maior parte das questões de prova sem texto prolixo.',
+    'Não invente artigos de lei, súmulas ou julgados fora do texto enviado ou da norma consolidada aplicável ao tema.',
+    `Disciplina: ${input.frontLabel}`,
+    `Ponto canônico: ${input.topicId} — ${input.topicTitle}`,
+    `Etapa da revisão: ${input.stageLabel ?? 'Revisão guiada'}`,
+    `Localização canônica: ${input.localizacao}`,
+    input.errorNotes && input.errorNotes.length > 0
+      ? `Erros anteriores registrados pelo aluno neste ponto:\n- ${input.errorNotes.slice(0, 6).join('\n- ')}`
+      : '',
+    input.excerptText
+      ? `Trecho extraído da apostila no Drive:\n${input.excerptText.slice(0, 14000)}`
+      : '',
+    'Estruture obrigatoriamente nestas 4 seções curtas e objetivas em Português Brasileiro:',
+    '## 1. Núcleo Mínimo (Regra 80/20)',
+    '## 2. Exceções, Prazos e Súmulas que Mais Caem',
+    '## 3. Armadilhas de Banca e Erros Recorrentes',
+    '## 4. Auto-checagem Ativa (60 segundos)',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: MODEL,
+      contents: buildContentParts(prompt, input.pdfSliceBase64),
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+      },
+    }),
+  );
+
+  return {
+    summaryMarkdown: response.text ?? '',
+  };
+}
+

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, FileDiff, RefreshCw, Upload } from 'lucide-react';
+import { Download, FileDiff, PlusCircle, RefreshCw, Upload } from 'lucide-react';
 import {
   compareNewEditalText,
   exportDiaryJson,
@@ -18,6 +18,7 @@ interface DiaryAndBackupViewProps {
   onEnsureAllEventsLoaded?: () => Promise<UserStudyState>;
   onImportConfirm: (preview: ImportPreviewSummary) => Promise<void>;
   onRetryPendingSync: () => Promise<void>;
+  onOpenManualStudy?: () => void;
 }
 
 export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
@@ -28,6 +29,7 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
   onEnsureAllEventsLoaded,
   onImportConfirm,
   onRetryPendingSync,
+  onOpenManualStudy,
 }) => {
   const [exporting, setExporting] = useState(false);
   const [importText, setImportText] = useState('');
@@ -97,6 +99,16 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onOpenManualStudy && (
+            <button
+              type="button"
+              onClick={onOpenManualStudy}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] whitespace-nowrap"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              Registrar estudo avulso
+            </button>
+          )}
           {state.pendingEvents.length > 0 && (
             <button
               type="button"
@@ -118,7 +130,7 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
                   : state;
                 triggerDownload(
                   exportDiaryJson(fullState),
-                  'estudos_trt_4_0_diario.json',
+                  'estudos_trt_4_1_diario.json',
                   'application/json',
                 );
               } finally {
@@ -141,7 +153,7 @@ export const DiaryAndBackupView: React.FC<DiaryAndBackupViewProps> = ({
                   : state;
                 triggerDownload(
                   exportDiaryJsonl(fullState),
-                  'estudos_trt_4_0_eventos.jsonl',
+                  'estudos_trt_4_1_eventos.jsonl',
                   'application/x-ndjson',
                 );
               } finally {

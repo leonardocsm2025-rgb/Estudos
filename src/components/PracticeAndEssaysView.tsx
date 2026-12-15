@@ -358,9 +358,9 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
                   onChange={(e) => setBatchTopicId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded border border-[#D1D5DB] bg-white text-xs text-[#111827]"
                 >
-                  {CANONICAL_TOPICS.slice(0, 100).map((t) => (
+                  {CANONICAL_TOPICS.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.id} — {t.title.slice(0, 55)}
+                      {t.id} — {t.title.slice(0, 60)}
                     </option>
                   ))}
                 </select>
@@ -507,9 +507,9 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
                   onChange={(e) => setErrTopicId(e.target.value)}
                   className="px-2.5 py-2 rounded border border-[#D1D5DB] bg-white"
                 >
-                  {CANONICAL_TOPICS.slice(0, 100).map((t) => (
+                  {CANONICAL_TOPICS.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.id}
+                      {t.id} — {t.title.slice(0, 40)}
                     </option>
                   ))}
                 </select>
@@ -601,12 +601,39 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
                 onChange={(e) => setDoubtTopicId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded border border-[#D1D5DB] bg-white text-xs"
               >
-                {CANONICAL_TOPICS.slice(0, 100).map((t) => (
+                {CANONICAL_TOPICS.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.id} — {t.title}
                   </option>
                 ))}
               </select>
+              {(() => {
+                const topicSavedDoubts = state.doubts.filter((d) => d.topicId === doubtTopicId);
+                if (topicSavedDoubts.length === 0) return null;
+                return (
+                  <div className="p-3 rounded bg-[#F8FAFC] border border-[#E5E7EB] space-y-2 text-xs">
+                    <div className="font-semibold text-[#1E3A8A]">
+                      {topicSavedDoubts.length} dúvida(s) já salva(s) para {doubtTopicId} (reaproveitadas sem gastar cota):
+                    </div>
+                    {topicSavedDoubts.slice(0, 2).map((d) => (
+                      <div key={d.id} className="p-2.5 rounded bg-white border border-[#E5E7EB] space-y-1">
+                        <div className="font-medium text-[#111827]">{d.question}</div>
+                        <div className="text-[#4B5563] line-clamp-3 whitespace-pre-wrap">{d.aiExplanation}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDoubtText(d.question);
+                            setMatchedSavedDoubt(d);
+                          }}
+                          className="text-[#1E3A8A] font-medium hover:underline"
+                        >
+                          Abrir resposta completa / refazer
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
               <textarea
                 rows={3}
                 value={doubtText}

@@ -6,6 +6,7 @@ import {
   GeminiConfigError,
   explainDoubt,
   generateBaseBridgeLesson,
+  generateCondensedReview,
   generateHandbookMethod06,
   gradeEssay,
   parseStudyCommand,
@@ -124,6 +125,29 @@ async function startServer() {
     }
   });
 
+  app.post('/api/gemini/review-summary', async (req, res) => {
+    try {
+      const body = req.body ?? {};
+      if (!body.topicId || !body.topicTitle) {
+        res.status(400).json({ error: 'Dados do tópico insuficientes para síntese de revisão.' });
+        return;
+      }
+      const result = await generateCondensedReview({
+        topicId: String(body.topicId),
+        topicTitle: String(body.topicTitle),
+        frontLabel: String(body.frontLabel ?? ''),
+        localizacao: String(body.localizacao ?? ''),
+        stageLabel: body.stageLabel ? String(body.stageLabel) : undefined,
+        errorNotes: Array.isArray(body.errorNotes) ? body.errorNotes.map(String) : [],
+        excerptText: body.excerptText ? String(body.excerptText) : undefined,
+        pdfSliceBase64: body.pdfSliceBase64 ? String(body.pdfSliceBase64) : null,
+      });
+      res.json(result);
+    } catch (err) {
+      sendError(res, err);
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -140,7 +164,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    console.log(`Estudos TRT 4.0 em execução na porta ${port}`);
+    console.log(`Estudos TRT 4.1 em execução na porta ${port}`);
   });
 }
 

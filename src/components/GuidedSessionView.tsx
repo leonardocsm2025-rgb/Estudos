@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertOctagon,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Lock,
   Pause,
   Play,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -21,26 +22,39 @@ import {
   extractOriginPageFromPhysical,
 } from '../data/canonicalRegistry';
 import { FRONT_METADATA } from '../data/canonicalRules';
-import { getReviewStageLabel } from '../engine/spacedRepetition';
+import { formatDateBr, getReviewStageLabel } from '../engine/spacedRepetition';
 import { requestBaseBridgeLesson } from '../services/apiClient';
 import {
   extractPhysicalPagesText,
   slicePhysicalPagesBase64,
 } from '../services/drivePdfService';
+import {
+  findSavedCondensedReview,
+  generateAndSaveCondensedReview,
+} from '../services/reviewSummaryHelper';
+import {
+  clearPersistedSessionDraft,
+  loadLocalBaseBridgeCache,
+  loadPersistedSessionDraft,
+  saveLocalBaseBridgeEntry,
+  savePersistedSessionDraft,
+  type SessionStage,
+} from '../services/sessionStorage';
 import type {
   ActiveSessionPlan,
   ConfidenceLevel,
   DriveFileMapping,
   GatekeeperResult,
+  GeneratedHandbook,
   ReviewScheduleItem,
   UserStudyState,
 } from '../types/study';
 import { DrivePageViewer } from './DrivePageViewer';
 
-type SessionStage = 'revisao' | 'leitura' | 'questoes' | 'fechamento';
-
 interface GuidedSessionViewProps {
   state: UserStudyState;
+  storageUid?: string | null;
+  restoredNotice?: boolean;
   plan: ActiveSessionPlan | null;
   gatekeeper: GatekeeperResult | null;
   driveMappings: DriveFileMapping[];
@@ -77,11 +91,16 @@ interface GuidedSessionViewProps {
     userAnswer: string,
   ) => Promise<void>;
   onStudyRemediationFirst: (gatekeeper: GatekeeperResult) => void;
+  onSaveHandbook?: (handbook: GeneratedHandbook) => Promise<void>;
+  onEnsureHandbooksLoaded?: () => Promise<void>;
+  onCancelSession?: () => void;
   onBackToToday: () => void;
 }
 
 export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   state,
+  storageUid,
+  restoredNotice = false,
   plan,
   gatekeeper,
   driveMappings,
@@ -92,33 +111,41 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   onSubmitSessionClose,
   onPassGateVerification,
   onStudyRemediationFirst,
+  onSaveHandbook,
+  onEnsureHandbooksLoaded,
+  onCancelSession,
   onBackToToday,
 }) => {
-  // Stopwatch state with localStorage recovery against accidental tab close
-  const [elapsedSeconds, setElapsedSeconds] = useState(() => {
-    if (!plan) return 0;
-    try {
-      const saved = localStorage.getItem(`estudos_trt_timer_${plan.idempotencyKey}`);
-      return saved ? Number(saved) || 0 : 0;
-    } catch {
-      return 0;
+  const initialDraft = useMemo(() => {
+    const saved = loadPersistedSessionDraft(state.mode, storageUid);
+    if (saved && plan && saved.planIdempotencyKey === plan.idempotencyKey) {
+      return saved;
     }
-  });
-  const [running, setRunning] = useState(false);
+    return null;
+  }, [state.mode, storageUid, plan?.idempotencyKey]);
 
-  useEffect(() => {
-    if (!plan) return;
-    try {
-      localStorage.setItem(`estudos_trt_timer_${plan.idempotencyKey}`, String(elapsedSeconds));
-    } catch {
-      // Ignore
-    }
-  }, [elapsedSeconds, plan]);
+  // Stopwatch state with full localStorage recovery against F5 / tab close
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(
+    () => initialDraft?.elapsedSeconds ?? 0,
+  );
+  const [running, setRunning] = useState<boolean>(() => initialDraft?.running ?? false);
 
   // Interactive step-by-step stage state
-  const [currentStage, setCurrentStage] = useState<SessionStage>('leitura');
-  const [completedStages, setCompletedStages] = useState<Partial<Record<SessionStage, boolean>>>({});
-  const [closeAsEarlyStop, setCloseAsEarlyStop] = useState<boolean>(false);
+  const [currentStage, setCurrentStage] = useState<SessionStage>(
+    () =>
+      initialDraft?.currentStage ??
+      (plan?.dueReviewsIncluded.length
+        ? 'revisao'
+        : plan?.readingRange || plan?.sessionMode !== 'revisao_e_pratica'
+          ? 'leitura'
+          : 'questoes'),
+  );
+  const [completedStages, setCompletedStages] = useState<Partial<Record<SessionStage, boolean>>>(
+    () => initialDraft?.completedStages ?? {},
+  );
+  const [closeAsEarlyStop, setCloseAsEarlyStop] = useState<boolean>(
+    () => initialDraft?.closeAsEarlyStop ?? false,
+  );
 
   // Synced viewer location within session
   const [viewerPhysicalPage, setViewerPhysicalPage] = useState<number | null>(
@@ -131,32 +158,54 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     plan?.readingRange?.startPhysicalPage ?? plan?.physicalPage ?? null,
   );
 
-  // Review step local state
-  const [revealedReviewIds, setRevealedReviewIds] = useState<Record<string, boolean>>({});
-  const [recordedReviewStatus, setRecordedReviewStatus] = useState<Record<string, string>>({});
-  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
+  // Review step local state + 80/20 condensed AI summaries
+  const [revealedReviewIds, setRevealedReviewIds] = useState<Record<string, boolean>>(
+    () => initialDraft?.revealedReviewIds ?? {},
+  );
+  const [recordedReviewStatus, setRecordedReviewStatus] = useState<Record<string, string>>(
+    () => initialDraft?.recordedReviewStatus ?? {},
+  );
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>(
+    () => initialDraft?.reviewNotes ?? {},
+  );
+  const [rev8020LoadingMap, setRev8020LoadingMap] = useState<Record<string, boolean>>({});
+  const [rev8020ErrorMap, setRev8020ErrorMap] = useState<Record<string, string>>({});
+  const [rev8020LocalMap, setRev8020LocalMap] = useState<
+    Record<string, { markdownContent: string; createdAt: string }>
+  >({});
 
   // Practice step local state
-  const [showAnswerKey, setShowAnswerKey] = useState<boolean>(false);
-  const [revealedQuestions, setRevealedQuestions] = useState<Record<string, boolean>>({});
+  const [showAnswerKey, setShowAnswerKey] = useState<boolean>(
+    () => initialDraft?.showAnswerKey ?? false,
+  );
+  const [revealedQuestions, setRevealedQuestions] = useState<Record<string, boolean>>(
+    () => initialDraft?.revealedQuestions ?? {},
+  );
 
-  // Editable closing fields (initialized when plan changes)
-  const [netMinutesInput, setNetMinutesInput] = useState<number>(plan?.requestedMinutes ?? 55);
-  const [originPageInput, setOriginPageInput] = useState<string>(
-    plan?.readingRange
+  // Editable closing fields
+  const [netMinutesInput, setNetMinutesInput] = useState<number>(
+    () => initialDraft?.netMinutesInput ?? plan?.requestedMinutes ?? 55,
+  );
+  const [originPageInput, setOriginPageInput] = useState<string>(() =>
+    initialDraft?.originPageInput ??
+    (plan?.readingRange
       ? String(plan.readingRange.endOriginPage)
       : plan?.originPage
         ? String(plan.originPage)
-        : '',
+        : ''),
   );
   const [questionsAttempted, setQuestionsAttempted] = useState<number>(
-    plan?.practicePlan?.questionsCount ?? 0,
+    () => initialDraft?.questionsAttempted ?? plan?.practicePlan?.questionsCount ?? 0,
   );
   const [questionsCorrect, setQuestionsCorrect] = useState<number>(
-    plan?.practicePlan?.questionsCount ?? 0,
+    () => initialDraft?.questionsCorrect ?? plan?.practicePlan?.questionsCount ?? 0,
   );
-  const [confidence, setConfidence] = useState<ConfidenceLevel>('seguro');
-  const [resumeNote, setResumeNote] = useState<string>('');
+  const [confidence, setConfidence] = useState<ConfidenceLevel>(
+    () => initialDraft?.confidence ?? 'seguro',
+  );
+  const [resumeNote, setResumeNote] = useState<string>(
+    () => initialDraft?.resumeNote ?? plan?.resumeNote ?? '',
+  );
   const [closeStatus, setCloseStatus] = useState<{
     done: boolean;
     wasDuplicate: boolean;
@@ -164,12 +213,18 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Gatekeeper bridge lesson & verification (cached per missing topics in session)
-  const [bridgeCache, setBridgeCache] = useState<Record<string, string>>({});
+  // Gatekeeper bridge lesson & verification (cached in localStorage + Firestore handbooks)
+  const [bridgeCache, setBridgeCache] = useState<Record<string, string>>(() =>
+    loadLocalBaseBridgeCache(),
+  );
   const [bridgeMarkdown, setBridgeMarkdown] = useState<string | null>(null);
   const [bridgeLoading, setBridgeLoading] = useState(false);
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [verificationAnswer, setVerificationAnswer] = useState('');
+
+  const hydratedKeyRef = useRef<string | null>(
+    initialDraft ? initialDraft.planIdempotencyKey : null,
+  );
 
   const stages = useMemo(() => {
     if (!plan) return [] as { id: SessionStage; label: string; detail: string }[];
@@ -205,57 +260,148 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     return list;
   }, [plan]);
 
+  // Reset ONLY when plan?.idempotencyKey changes to a genuinely new key (never wipe restored F5 draft)
   useEffect(() => {
-    if (plan) {
-      const startPhys = plan.readingRange?.startPhysicalPage ?? plan.physicalPage ?? null;
-      const startOrig = plan.readingRange?.startOriginPage ?? plan.originPage ?? null;
-      setNetMinutesInput(plan.requestedMinutes);
-      setOriginPageInput(
-        plan.readingRange
-          ? String(plan.readingRange.endOriginPage)
-          : plan.originPage
-            ? String(plan.originPage)
-            : '',
-      );
-      const qTarget = plan.practicePlan?.questionsCount ?? 0;
-      setQuestionsAttempted(qTarget);
-      setQuestionsCorrect(qTarget);
-      setConfidence('seguro');
-      setResumeNote(plan.resumeNote ?? '');
-      setCloseStatus(null);
-      setElapsedSeconds(0);
-      setRunning(false);
-      setCloseAsEarlyStop(false);
-      setCompletedStages({});
-      setShowAnswerKey(false);
-      setRevealedQuestions({});
-      setRevealedReviewIds({});
-      setRecordedReviewStatus({});
-      setReviewNotes({});
-      setViewerPhysicalPage(startPhys);
-      setViewerOriginPage(startOrig);
-      setCurrentScrolledPhysical(startPhys);
-      setCurrentStage(
-        plan.dueReviewsIncluded.length > 0
-          ? 'revisao'
-          : plan.readingRange || plan.sessionMode !== 'revisao_e_pratica'
-            ? 'leitura'
-            : plan.practicePlan && plan.practicePlan.questionsCount > 0
-              ? 'questoes'
-              : 'fechamento',
-      );
+    if (!plan) return;
+    if (hydratedKeyRef.current === plan.idempotencyKey) {
+      return;
     }
-  }, [plan?.idempotencyKey]);
+
+    const saved = loadPersistedSessionDraft(state.mode, storageUid);
+    if (saved && saved.planIdempotencyKey === plan.idempotencyKey) {
+      hydratedKeyRef.current = plan.idempotencyKey;
+      setElapsedSeconds(saved.elapsedSeconds);
+      setRunning(saved.running);
+      setCurrentStage(saved.currentStage);
+      setCompletedStages(saved.completedStages);
+      setCloseAsEarlyStop(saved.closeAsEarlyStop);
+      setNetMinutesInput(saved.netMinutesInput);
+      setOriginPageInput(saved.originPageInput);
+      setQuestionsAttempted(saved.questionsAttempted);
+      setQuestionsCorrect(saved.questionsCorrect);
+      setConfidence(saved.confidence);
+      setResumeNote(saved.resumeNote);
+      setShowAnswerKey(saved.showAnswerKey);
+      setRevealedReviewIds(saved.revealedReviewIds);
+      setReviewNotes(saved.reviewNotes);
+      setRecordedReviewStatus(saved.recordedReviewStatus);
+      setRevealedQuestions(saved.revealedQuestions);
+      return;
+    }
+
+    hydratedKeyRef.current = plan.idempotencyKey;
+    const startPhys = plan.readingRange?.startPhysicalPage ?? plan.physicalPage ?? null;
+    const startOrig = plan.readingRange?.startOriginPage ?? plan.originPage ?? null;
+    setNetMinutesInput(plan.requestedMinutes);
+    setOriginPageInput(
+      plan.readingRange
+        ? String(plan.readingRange.endOriginPage)
+        : plan.originPage
+          ? String(plan.originPage)
+          : '',
+    );
+    const qTarget = plan.practicePlan?.questionsCount ?? 0;
+    setQuestionsAttempted(qTarget);
+    setQuestionsCorrect(qTarget);
+    setConfidence('seguro');
+    setResumeNote(plan.resumeNote ?? '');
+    setCloseStatus(null);
+    setElapsedSeconds(0);
+    setRunning(false);
+    setCloseAsEarlyStop(false);
+    setCompletedStages({});
+    setShowAnswerKey(false);
+    setRevealedQuestions({});
+    setRevealedReviewIds({});
+    setRecordedReviewStatus({});
+    setReviewNotes({});
+    setViewerPhysicalPage(startPhys);
+    setViewerOriginPage(startOrig);
+    setCurrentScrolledPhysical(startPhys);
+    setCurrentStage(
+      plan.dueReviewsIncluded.length > 0
+        ? 'revisao'
+        : plan.readingRange || plan.sessionMode !== 'revisao_e_pratica'
+          ? 'leitura'
+          : plan.practicePlan && plan.practicePlan.questionsCount > 0
+            ? 'questoes'
+            : 'fechamento',
+    );
+  }, [plan, state.mode, storageUid]);
+
+  // Persist active session state in localStorage (no Firestore writes)
+  useEffect(() => {
+    if (!plan && !gatekeeper) return;
+    if (closeStatus?.done && !closeStatus.wasDuplicate) return;
+    savePersistedSessionDraft(state.mode, storageUid, {
+      planIdempotencyKey: plan?.idempotencyKey ?? `gate_${gatekeeper?.requestedTarget ?? ''}`,
+      savedAt: Date.now(),
+      lastTickAt: Date.now(),
+      section: 'sessao',
+      plan,
+      gatekeeper,
+      currentStage,
+      completedStages,
+      closeAsEarlyStop,
+      elapsedSeconds,
+      running,
+      netMinutesInput,
+      originPageInput,
+      questionsAttempted,
+      questionsCorrect,
+      confidence,
+      resumeNote,
+      showAnswerKey,
+      revealedReviewIds,
+      reviewNotes,
+      recordedReviewStatus,
+      revealedQuestions,
+    });
+  }, [
+    state.mode,
+    storageUid,
+    plan,
+    gatekeeper,
+    currentStage,
+    completedStages,
+    closeAsEarlyStop,
+    elapsedSeconds,
+    running,
+    netMinutesInput,
+    originPageInput,
+    questionsAttempted,
+    questionsCorrect,
+    confidence,
+    resumeNote,
+    showAnswerKey,
+    revealedReviewIds,
+    reviewNotes,
+    recordedReviewStatus,
+    revealedQuestions,
+    closeStatus,
+  ]);
+
+  useEffect(() => {
+    if (currentStage === 'revisao' || (gatekeeper && !gatekeeper.allowed)) {
+      void onEnsureHandbooksLoaded?.();
+    }
+  }, [currentStage, gatekeeper, onEnsureHandbooksLoaded]);
 
   const bridgeCacheKey = gatekeeper
     ? gatekeeper.missingTopicIds.join(',') || gatekeeper.requestedTarget
     : '';
 
   useEffect(() => {
-    setBridgeMarkdown(bridgeCacheKey ? bridgeCache[bridgeCacheKey] ?? null : null);
+    const firstMissing = gatekeeper?.missingTopicIds[0];
+    const firestoreBridge = firstMissing
+      ? state.handbooks.find((h) => h.id.startsWith('base_') && h.topicId === firstMissing)
+          ?.markdownContent
+      : undefined;
+    const cached = (bridgeCacheKey ? bridgeCache[bridgeCacheKey] : undefined) ?? firestoreBridge ?? null;
+    setBridgeMarkdown(cached);
     setBridgeError(null);
     setVerificationAnswer('');
-  }, [gatekeeper?.requestedTarget, bridgeCacheKey, bridgeCache]);
+  }, [gatekeeper?.requestedTarget, gatekeeper?.missingTopicIds, bridgeCacheKey, bridgeCache, state.handbooks]);
 
   useEffect(() => {
     if (!running) return;
@@ -318,7 +464,20 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
         });
         setBridgeMarkdown(res.lessonMarkdown);
         if (bridgeCacheKey) {
+          saveLocalBaseBridgeEntry(bridgeCacheKey, res.lessonMarkdown);
           setBridgeCache((prev) => ({ ...prev, [bridgeCacheKey]: res.lessonMarkdown }));
+        }
+        if (onSaveHandbook && gatekeeper.missingTopicIds[0]) {
+          const baseTopicId = gatekeeper.missingTopicIds[0];
+          await onSaveHandbook({
+            id: `base_${baseTopicId.replace(/[^a-zA-Z0-9_]/g, '_')}_${Date.now()}`,
+            topicId: baseTopicId,
+            title: `Nivelamento de Base — ${baseTopicId} (${gatekeeper.requestedTarget})`.slice(0, 290),
+            sourcesUsed: [gatekeeper.remediationSource || 'Base canônica TRT3'],
+            gapsFound: [],
+            markdownContent: res.lessonMarkdown,
+            createdAt: new Date().toISOString(),
+          });
         }
       } catch (err) {
         setBridgeError(
@@ -553,7 +712,9 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
         parsedOrigin >= (plan.readingRange?.theoryEndOriginPage ?? 9999);
 
       const isMilestoneOnly =
-        !earlyPartial && isPreparatoryReadingOnly && !reachedEndOfTheory;
+        !earlyPartial &&
+        isPreparatoryReadingOnly &&
+        (!reachedEndOfTheory || questionsAttempted === 0);
 
       const storeAsPartial = earlyPartial || isMilestoneOnly;
 
@@ -597,6 +758,9 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
       });
       setCompletedStages((prev) => ({ ...prev, fechamento: true }));
       setRunning(false);
+      if (!res.wasDuplicate) {
+        clearPersistedSessionDraft(state.mode, storageUid);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -606,6 +770,24 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      {restoredNotice && (
+        <div className="px-4 py-2.5 rounded bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] flex flex-wrap items-center justify-between gap-2">
+          <span>Sessão e cronômetro em andamento restaurados automaticamente após atualização da página.</span>
+          {onCancelSession && (
+            <button
+              type="button"
+              onClick={() => {
+                clearPersistedSessionDraft(state.mode, storageUid);
+                onCancelSession();
+              }}
+              className="underline font-medium whitespace-nowrap"
+            >
+              Encerrar rascunho e voltar para Hoje
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Session Header + Page Clarity + Live Stopwatch */}
       <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
@@ -709,6 +891,37 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               const t = TOPIC_BY_ID[item.topicId];
               const isRevealed = Boolean(revealedReviewIds[item.topicId]);
               const savedNote = recordedReviewStatus[item.topicId];
+              const savedRev8020 =
+                rev8020LocalMap[item.topicId] ?? findSavedCondensedReview(state, item.topicId);
+              const isRevLoading = Boolean(rev8020LoadingMap[item.topicId]);
+              const revError = rev8020ErrorMap[item.topicId];
+
+              const handleRunRev8020 = async () => {
+                if (isRevLoading) return;
+                setRev8020LoadingMap((p) => ({ ...p, [item.topicId]: true }));
+                setRev8020ErrorMap((p) => ({ ...p, [item.topicId]: '' }));
+                try {
+                  const res = await generateAndSaveCondensedReview({
+                    state,
+                    item,
+                    driveMappings,
+                    onSaveHandbook,
+                  });
+                  setRev8020LocalMap((p) => ({ ...p, [item.topicId]: res }));
+                  setRevealedReviewIds((p) => ({ ...p, [item.topicId]: true }));
+                } catch (err) {
+                  setRev8020ErrorMap((p) => ({
+                    ...p,
+                    [item.topicId]:
+                      err instanceof Error
+                        ? err.message
+                        : 'Erro ao gerar síntese 80/20.',
+                  }));
+                } finally {
+                  setRev8020LoadingMap((p) => ({ ...p, [item.topicId]: false }));
+                }
+              };
+
               return (
                 <div key={item.topicId} className="p-4 rounded-lg border border-[#E5E7EB] bg-[#FAF9F6] space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -720,24 +933,66 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                         {t?.title ?? item.topicId}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setRevealedReviewIds((prev) => ({
-                          ...prev,
-                          [item.topicId]: !prev[item.topicId],
-                        }))
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      {isRevealed ? 'Ocultar fonte' : 'Conferir fonte'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRevealedReviewIds((prev) => ({
+                            ...prev,
+                            [item.topicId]: !prev[item.topicId],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {isRevealed
+                          ? 'Ocultar fonte e síntese'
+                          : savedRev8020
+                            ? 'Ver fonte e síntese 80/20 salva'
+                            : 'Conferir fonte'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isRevLoading}
+                        onClick={() => void handleRunRev8020()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#1E3A8A]/30 bg-white text-xs font-medium text-[#1E3A8A] hover:bg-[#F1F5F9] disabled:opacity-60 whitespace-nowrap shrink-0"
+                      >
+                        {savedRev8020 ? (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {isRevLoading
+                          ? 'Gerando 80/20...'
+                          : savedRev8020
+                            ? 'Refazer síntese 80/20'
+                            : 'Gerar síntese 80/20 (IA)'}
+                      </button>
+                    </div>
                   </div>
 
+                  {revError && (
+                    <div className="p-2.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                      {revError}
+                    </div>
+                  )}
+
                   {isRevealed && (
-                    <div className="p-3 rounded bg-white border border-[#E5E7EB] text-xs text-[#374151]">
-                      Referência canônica: {t?.localizacao || 'Consultar caderno de anotações'} · Prática: {t?.pratica || '3 questões'}
+                    <div className="space-y-2.5">
+                      <div className="p-3 rounded bg-white border border-[#E5E7EB] text-xs text-[#374151]">
+                        Referência canônica: {t?.localizacao || 'Consultar caderno de anotações'} · Prática: {t?.pratica || '3 questões'}
+                      </div>
+                      {savedRev8020 && (
+                        <div className="p-3.5 rounded bg-white border border-[#E5E7EB] space-y-1.5">
+                          <div className="text-[11px] font-mono text-[#1E3A8A]">
+                            Síntese Mínima 80/20 (salva em {formatDateBr(savedRev8020.createdAt)})
+                          </div>
+                          <div className="text-xs text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[70ch]">
+                            {savedRev8020.markdownContent}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
 

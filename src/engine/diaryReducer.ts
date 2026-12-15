@@ -182,8 +182,11 @@ export function applyDiaryEvent(
     nextOriginPage?: number | null;
     nextPhysicalPage?: number | null;
     completedReadingMilestone?: boolean;
+    manualAvulso?: boolean;
+    markTheoryStudied?: boolean;
   };
   const completedReadingMilestone = Boolean(payload.completedReadingMilestone);
+  const isManualAvulso = Boolean(payload.manualAvulso) || event.origin === 'usuario';
 
   for (const topicId of event.topicIds) {
     if (!TOPIC_BY_ID[topicId]) continue;
@@ -193,20 +196,25 @@ export function applyDiaryEvent(
     const addError = Math.max(0, addAttempt - addCorrect);
     const addInsecure = event.confidence === 'inseguro' || event.confidence === 'consulta' ? 1 : 0;
 
+    const theoryCompletedNow =
+      (event.type === 'sessao' && !isPartial && (!isManualAvulso || Boolean(payload.markTheoryStudied))) ||
+      event.type === 'verificacao';
+
     let updatedProg: TopicProgress = {
       ...prev,
-      theoryStudied:
-        prev.theoryStudied ||
-        (event.type === 'sessao' && !isPartial) ||
-        event.type === 'verificacao',
+      theoryStudied: prev.theoryStudied || theoryCompletedNow,
       theoryPartialPage:
         isPartial && !completedReadingMilestone
           ? event.originPage ?? prev.theoryPartialPage
-          : null,
+          : isManualAvulso
+            ? prev.theoryPartialPage
+            : null,
       theoryPartialMinute:
         isPartial && !completedReadingMilestone
           ? event.netMinutes ?? prev.theoryPartialMinute
-          : null,
+          : isManualAvulso
+            ? prev.theoryPartialMinute
+            : null,
       lastMaterialCode: event.materialCode ?? prev.lastMaterialCode,
       lastOriginPage: event.originPage ?? prev.lastOriginPage,
       lastPhysicalPage: event.physicalPage ?? prev.lastPhysicalPage,
@@ -248,8 +256,8 @@ export function applyDiaryEvent(
     nextTopicProgress[topicId] = updatedProg;
   }
 
-  // Update front cursor cleanly
-  if (event.frontId && nextFrontCursors[event.frontId]) {
+  // Update front cursor cleanly ONLY for guided sessions (manual avulso logs preserve sequential cursors)
+  if (!isManualAvulso && event.frontId && nextFrontCursors[event.frontId]) {
     const currentCursor = nextFrontCursors[event.frontId];
     const primaryTopicId = event.topicIds[0] ?? currentCursor.currentTopicId;
     if (event.type === 'sessao') {
@@ -308,7 +316,8 @@ export function applyDiaryEvent(
     stateRevision: state.stateRevision + 1,
     lastEventId: event.id,
     cycleTurnIndex: nextCycleTurnIndex,
-    totalSessionsCount: prevSessionsCount + (event.type === 'sessao' ? 1 : 0),
+    totalSessionsCount:
+      prevSessionsCount + (event.type === 'sessao' || event.type === 'simulado' ? 1 : 0),
     totalNetMinutes: prevNetMinutes + Math.max(0, event.netMinutes ?? 0),
     frontCursors: nextFrontCursors,
     topicProgress: nextTopicProgress,
@@ -416,7 +425,7 @@ export function parseImportPayload(
     };
     const snap = parsed.state ?? (parsed.diaryEvents ? (parsed as unknown as UserStudyState) : null);
     if (!snap || !Array.isArray(snap.diaryEvents)) {
-      throw new Error('JSON inválido: esperado objeto de backup do Diário Estudos TRT 4.0.');
+      throw new Error('JSON inválido: esperado objeto de backup do Diário Estudos TRT 4.1.');
     }
     const newEvents = snap.diaryEvents.filter((e) => !existingKeys.has(e.idempotencyKey));
     return {

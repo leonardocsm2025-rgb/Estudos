@@ -5,9 +5,11 @@ import { DiaryAndBackupView } from './components/DiaryAndBackupView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GuidedReviewView } from './components/GuidedReviewView';
 import { GuidedSessionView } from './components/GuidedSessionView';
+import { ManualStudyModal } from './components/ManualStudyModal';
 import { MaterialsCatalogView } from './components/MaterialsCatalogView';
 import { OnboardingSetup } from './components/OnboardingSetup';
 import { PracticeAndEssaysView } from './components/PracticeAndEssaysView';
+import { StatisticsView } from './components/StatisticsView';
 import { SyllabusMatrixView } from './components/SyllabusMatrixView';
 import { TodayAutopilotView } from './components/TodayAutopilotView';
 import { TopBar, type AppSection } from './components/TopBar';
@@ -63,9 +65,14 @@ import {
   updateErrorResolvedDoc,
   updateFrontCursorSettings,
 } from './services/firebase';
+import {
+  clearPersistedSessionDraft,
+  loadPersistedSessionDraft,
+} from './services/sessionStorage';
 import type {
   ActiveSessionPlan,
   ConfidenceLevel,
+  DiaryEventType,
   DoubtEntry,
   DriveFileMapping,
   ErrorNotebookEntry,
@@ -105,6 +112,8 @@ function MainApp() {
   const [section, setSection] = useState<AppSection>('hoje');
   const [activePlan, setActivePlan] = useState<ActiveSessionPlan | null>(null);
   const [activeGatekeeper, setActiveGatekeeper] = useState<GatekeeperResult | null>(null);
+  const [restoredSessionNotice, setRestoredSessionNotice] = useState(false);
+  const [manualModalOpen, setManualModalOpen] = useState(false);
 
   // Google Drive integration state
   const [driveMappings, setDriveMappings] = useState<DriveFileMapping[]>(() =>
@@ -165,6 +174,15 @@ function MainApp() {
           setRealState(loaded.state);
           setDiaryCursor(loaded.diaryCursor);
           setHasMoreDiaryEvents(loaded.hasMoreDiaryEvents);
+          if (loaded.state.onboardingCompleted) {
+            const savedDraft = loadPersistedSessionDraft('real', nextUser.uid);
+            if (savedDraft && (savedDraft.plan || savedDraft.gatekeeper)) {
+              setActivePlan(savedDraft.plan);
+              setActiveGatekeeper(savedDraft.gatekeeper);
+              setRestoredSessionNotice(true);
+              setSection('sessao');
+            }
+          }
           const token = getInMemoryDriveToken();
           if (token) {
             await refreshDriveScan(token);
@@ -181,6 +199,7 @@ function MainApp() {
       } else {
         setHasDriveToken(false);
         setRealState(createZeroState('real'));
+        setRestoredSessionNotice(false);
       }
     });
     return unsub;
@@ -223,18 +242,32 @@ function MainApp() {
   };
 
   const handleSignOut = async () => {
+    clearPersistedSessionDraft('real', user?.uid ?? null);
     await signOutAccount();
     setHasDriveToken(false);
     setDriveMappings(getInitialDriveMappings());
     setActivePlan(null);
     setActiveGatekeeper(null);
+    setRestoredSessionNotice(false);
+    setSection('hoje');
   };
 
   const handleToggleDemo = () => {
     if (user) return;
+    clearPersistedSessionDraft(mode, null);
     setActivePlan(null);
     setActiveGatekeeper(null);
+    setRestoredSessionNotice(false);
+    setSection('hoje');
     setMode((m) => (m === 'demo' ? 'real' : 'demo'));
+  };
+
+  const handleCancelSession = () => {
+    clearPersistedSessionDraft(mode, user?.uid ?? null);
+    setActivePlan(null);
+    setActiveGatekeeper(null);
+    setRestoredSessionNotice(false);
+    setSection('hoje');
   };
 
   const handleCompleteOnboarding = async (config: {
@@ -302,6 +335,7 @@ function MainApp() {
 
     setActiveGatekeeper(result.gatekeeper);
     setActivePlan(result.plan);
+    setRestoredSessionNotice(false);
     setSection('sessao');
   };
 
@@ -400,6 +434,9 @@ function MainApp() {
     if (wasDuplicate) {
       return { wasDuplicate: true, nextSummary: '' };
     }
+
+    clearPersistedSessionDraft(mode, user?.uid ?? null);
+    setRestoredSessionNotice(false);
 
     const updatedCursor = nextState.frontCursors[activePlan.frontId];
     const nextSummary = input.partial
@@ -597,6 +634,7 @@ function MainApp() {
     }
     setActiveGatekeeper(res.gatekeeper);
     setActivePlan(res.plan);
+    setRestoredSessionNotice(false);
     setSection('sessao');
   };
 
@@ -794,6 +832,43 @@ function MainApp() {
     await commitEventWithSync(ev);
   };
 
+  const handleSubmitManualStudy = async (input: {
+    type: Extract<DiaryEventType, 'simulado' | 'sessao' | 'tentativa' | 'revisao'>;
+    dateStr: string;
+    frontId: FrontId;
+    topicId: string | null;
+    netMinutes: number;
+    questionsAttempted: number;
+    questionsCorrect: number;
+    confidence: ConfidenceLevel;
+    markTheoryStudied: boolean;
+    summary: string;
+  }) => {
+    const occurredAt =
+      input.dateStr === getTodaySaoPaulo()
+        ? nowSaoPauloIso()
+        : `${input.dateStr}T15:00:00.000Z`;
+    const key = `man_${input.type}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const ev = createSimpleEvent({
+      idempotencyKey: key,
+      type: input.type,
+      occurredAt,
+      origin: 'usuario',
+      frontId: input.frontId,
+      topicIds: input.topicId ? [input.topicId] : [],
+      netMinutes: input.netMinutes,
+      confidence: input.confidence,
+      correctCount: input.questionsCorrect,
+      totalAttempted: input.questionsAttempted,
+      summary: input.summary,
+      payload: {
+        manualAvulso: true,
+        markTheoryStudied: input.markTheoryStudied,
+      },
+    });
+    await commitEventWithSync(ev);
+  };
+
   const handleImportConfirm = async (preview: ImportPreviewSummary) => {
     let working = activeState;
     for (const ev of preview.newEvents) {
@@ -892,10 +967,13 @@ function MainApp() {
             onStartCommand={handleStartCommand}
             onNavigate={setSection}
             onAuthorizeDrive={handleAuthorizeDrive}
+            onOpenManualStudy={() => setManualModalOpen(true)}
           />
         ) : section === 'sessao' ? (
           <GuidedSessionView
             state={activeState}
+            storageUid={user?.uid ?? null}
+            restoredNotice={restoredSessionNotice}
             plan={activePlan}
             gatekeeper={activeGatekeeper}
             driveMappings={driveMappings}
@@ -906,12 +984,28 @@ function MainApp() {
             onSubmitSessionClose={handleSubmitSessionClose}
             onPassGateVerification={handlePassGateVerification}
             onStudyRemediationFirst={handleStudyRemediationFirst}
+            onSaveHandbook={handleSaveHandbook}
+            onEnsureHandbooksLoaded={ensureHandbooksLoaded}
+            onCancelSession={handleCancelSession}
             onBackToToday={() => setSection('hoje')}
           />
         ) : section === 'revisoes' ? (
           <GuidedReviewView
             state={activeState}
+            driveMappings={driveMappings}
             onRecordReview={handleRecordReview}
+            onSaveHandbook={handleSaveHandbook}
+            onEnsureHandbooksLoaded={ensureHandbooksLoaded}
+          />
+        ) : section === 'estatisticas' ? (
+          <StatisticsView
+            state={activeState}
+            hasMoreEvents={hasMoreDiaryEvents}
+            loadingMoreEvents={loadingMoreDiary}
+            onEnsureAllEventsLoaded={ensureAllDiaryEventsLoaded}
+            onLaunchTopicSession={handleLaunchTopicSession}
+            onOpenManualStudy={() => setManualModalOpen(true)}
+            onNavigate={setSection}
           />
         ) : section === 'edital' ? (
           <SyllabusMatrixView
@@ -956,9 +1050,16 @@ function MainApp() {
             onEnsureAllEventsLoaded={ensureAllDiaryEventsLoaded}
             onImportConfirm={handleImportConfirm}
             onRetryPendingSync={handleRetryPendingSync}
+            onOpenManualStudy={() => setManualModalOpen(true)}
           />
         )}
       </main>
+
+      <ManualStudyModal
+        isOpen={manualModalOpen}
+        onClose={() => setManualModalOpen(false)}
+        onSubmit={handleSubmitManualStudy}
+      />
     </div>
   );
 }

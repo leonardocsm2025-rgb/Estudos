@@ -6,6 +6,7 @@ export type AppSection =
   | 'hoje'
   | 'sessao'
   | 'revisoes'
+  | 'estatisticas'
   | 'edital'
   | 'materiais'
   | 'pratica'
@@ -28,9 +29,10 @@ const NAV_ITEMS: Array<{ id: AppSection; label: string }> = [
   { id: 'hoje', label: 'Hoje' },
   { id: 'sessao', label: 'Sessão' },
   { id: 'revisoes', label: 'Revisões' },
+  { id: 'estatisticas', label: 'Estatísticas' },
   { id: 'edital', label: 'Edital 452' },
-  { id: 'materiais', label: 'Materiais & Drive' },
-  { id: 'pratica', label: 'Questões & Redação' },
+  { id: 'materiais', label: 'Materiais' },
+  { id: 'pratica', label: 'Questões' },
   { id: 'diario', label: 'Diário' },
 ];
 

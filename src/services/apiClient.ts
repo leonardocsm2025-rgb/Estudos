@@ -114,3 +114,16 @@ export function requestDoubtExplanation(input: {
 }) {
   return postJson<{ explanation: string }>('/api/gemini/explain', input);
 }
+
+export function requestCondensedReview(input: {
+  topicId: string;
+  topicTitle: string;
+  frontLabel: string;
+  localizacao: string;
+  stageLabel?: string;
+  errorNotes?: string[];
+  excerptText?: string;
+  pdfSliceBase64?: string | null;
+}) {
+  return postJson<{ summaryMarkdown: string }>('/api/gemini/review-summary', input);
+}

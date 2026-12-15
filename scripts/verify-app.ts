@@ -21,6 +21,7 @@ import {
   applyReviewOutcome,
   scheduleInitialReview,
 } from '../src/engine/spacedRepetition';
+import { computeEstudeiAnalytics } from '../src/engine/analytics';
 
 console.log('1) Verificando base canônica e início do zero...');
 assert.equal(INGESTION_REPORT.totals.uniqueTopicIds, 452);
@@ -154,51 +155,90 @@ const annulled = CADERNO_101.filter((i) => i.isAnnulled).map((i) => i.itemNumber
 assert.deepEqual(annulled, [23, 41, 42, 45, 58, 59]);
 assert.equal(CADERNO_101.filter((i) => !i.isAnnulled).length, 54);
 
-console.log('8) Verificando orçamento 5 min/pág + 5 min/questão, leitura preparatória e avanço de página...');
+console.log('8) Verificando regra de teoria integral do capítulo/parte antes das questões...');
+// G27 theory runs pp. 7-40 (34 pages). In 55 min (11 units), must read pp. 7-17 without premature chapter questions.
 const plan55 = buildGuidedSessionPlan(zero, {
   command: 'Continuar. Tenho 55 minutos',
 });
 assert.equal(plan55.gatekeeper.allowed, true);
+assert.equal(plan55.plan?.sessionMode, 'leitura_preparatoria');
 assert.equal(plan55.plan?.readingRange?.startOriginPage, 7);
-assert.equal(plan55.plan?.readingRange?.endOriginPage, 11);
+assert.equal(plan55.plan?.readingRange?.endOriginPage, 17);
 assert.equal(plan55.plan?.readingRange?.startPhysicalPage, 1187);
-assert.equal(plan55.plan?.readingRange?.endPhysicalPage, 1191);
-assert.equal(plan55.plan?.readingRange?.minutes, 25);
-assert.equal(plan55.plan?.practicePlan?.questionsCount, 6);
-assert.equal(plan55.plan?.practicePlan?.minutes, 30);
-assert.equal(plan55.plan?.practicePlan?.targetPhysicalPage, 1221);
-assert.equal(plan55.plan?.practicePlan?.answersPhysicalPage, 1237);
+assert.equal(plan55.plan?.readingRange?.endPhysicalPage, 1197);
+assert.equal(plan55.plan?.readingRange?.minutes, 55);
+assert.equal(plan55.plan?.practicePlan?.questionsCount, 0);
 
-// Completing G27 pp. 7-11 + 6 questions moves cursor to M067.02 starting at p. 12 (phys 1192)
-const close55Event = createSimpleEvent({
-  idempotencyKey: 'sess_close_55_g27',
+// Completing preparatory reading milestone up to p. 39 advances cursor to p. 40 (still on M067.01)
+const prepMilestoneEvent = createSimpleEvent({
+  idempotencyKey: 'sess_prep_g27_p39',
   type: 'sessao',
-  occurredAt: '2026-12-14T14:00:00.000Z',
+  occurredAt: '2026-12-14T13:30:00.000Z',
   origin: 'sessao_guiada',
   frontId: 'direito_trabalho',
   topicIds: ['M067.01'],
   materialCode: 'G27',
-  originPage: 11,
-  physicalPage: 1191,
+  originPage: 39,
+  physicalPage: 1219,
+  partial: true,
+  resumeMarker: 'Leitura preparatória concluída até p. 39 (retomar p. 40)',
+  netMinutes: 55,
+  confidence: 'seguro',
+  summary: 'G27 leitura preparatória até p. 39',
+  payload: {
+    nextOriginPage: 40,
+    nextPhysicalPage: 1220,
+    completedReadingMilestone: true,
+  },
+});
+const atPage40State = applyDiaryEvent(zero, prepMilestoneEvent).nextState;
+assert.equal(atPage40State.frontCursors.direito_trabalho.currentTopicId, 'M067.01');
+assert.equal(atPage40State.frontCursors.direito_trabalho.resumeOriginPage, 40);
+assert.equal(atPage40State.frontCursors.direito_trabalho.resumePhysicalPage, 1220);
+
+// Now at p. 40 (1 page left in theory <= 11 - 3 units), 55 min finishes theory (p. 40 = 5 min) + 10 questions (50 min)
+const planFinishTheoryAndPractice = buildGuidedSessionPlan(atPage40State, {
+  command: 'Continuar. Tenho 55 minutos',
+  requestedFrontId: 'direito_trabalho',
+});
+assert.equal(planFinishTheoryAndPractice.gatekeeper.allowed, true);
+assert.equal(planFinishTheoryAndPractice.plan?.sessionMode, 'revisao_leitura_questoes');
+assert.equal(planFinishTheoryAndPractice.plan?.readingRange?.startOriginPage, 40);
+assert.equal(planFinishTheoryAndPractice.plan?.readingRange?.endOriginPage, 40);
+assert.equal(planFinishTheoryAndPractice.plan?.readingRange?.minutes, 5);
+assert.equal(planFinishTheoryAndPractice.plan?.practicePlan?.questionsCount, 10);
+assert.equal(planFinishTheoryAndPractice.plan?.practicePlan?.minutes, 50);
+assert.equal(planFinishTheoryAndPractice.plan?.practicePlan?.targetPhysicalPage, 1221);
+assert.equal(planFinishTheoryAndPractice.plan?.practicePlan?.answersPhysicalPage, 1237);
+
+// Completing G27 p. 40 + 10 questions moves cursor to M067.02 (and marks M067.01 theoryStudied=true)
+const close55Event = createSimpleEvent({
+  idempotencyKey: 'sess_close_55_g27_p40',
+  type: 'sessao',
+  occurredAt: '2026-12-14T14:30:00.000Z',
+  origin: 'sessao_guiada',
+  frontId: 'direito_trabalho',
+  topicIds: ['M067.01'],
+  materialCode: 'G27',
+  originPage: 40,
+  physicalPage: 1220,
   partial: false,
   netMinutes: 55,
-  correctCount: 6,
-  totalAttempted: 6,
+  correctCount: 9,
+  totalAttempted: 10,
   confidence: 'seguro',
-  summary: 'G27 pp. 7-11 + 6 questões',
+  summary: 'G27 p. 40 (fim da teoria) + 10 questões',
   payload: {
-    nextOriginPage: 12,
-    nextPhysicalPage: 1192,
+    nextOriginPage: 41,
+    nextPhysicalPage: 1221,
     completedReadingMilestone: false,
   },
 });
-const afterClose55 = applyDiaryEvent(zero, close55Event).nextState;
+const afterClose55 = applyDiaryEvent(atPage40State, close55Event).nextState;
+assert.equal(afterClose55.topicProgress['M067.01'].theoryStudied, true);
 assert.equal(afterClose55.frontCursors.direito_trabalho.currentTopicId, 'M067.02');
-assert.equal(afterClose55.frontCursors.direito_trabalho.resumeOriginPage, 12);
-assert.equal(afterClose55.frontCursors.direito_trabalho.resumePhysicalPage, 1192);
-assert.equal(afterClose55.cycleTurnIndex, 1);
 
-// Preparatory reading-only mode in G14 (Definição de Texto runs pp. 6-16 = 11 pages = 55 min)
+// Preparatory reading-only mode in G14 (pp. 6-44 = 39 pages -> 55 min reads pp. 6-16, 0 questions)
 const prepLp = buildGuidedSessionPlan(zero, {
   command: 'Estudar Português por 55 minutos',
   requestedFrontId: 'lingua_portuguesa',
@@ -235,5 +275,39 @@ const pagedMetrics = computeConsolidatedMetrics(pagedState, '2026-12-14');
 assert.equal(pagedMetrics.totalSessionsCount, 42);
 assert.equal(pagedMetrics.totalNetMinutes, 2150);
 
+console.log('10) Verificando estudo manual avulso (sem corromper cursores) e métricas Estudei...');
+const cursorBeforeManual = { ...afterClose55.frontCursors.direito_constitucional };
+const cycleBeforeManual = afterClose55.cycleTurnIndex;
+const manualSimuladoEvent = createSimpleEvent({
+  idempotencyKey: 'man_simulado_teste_1',
+  type: 'simulado',
+  occurredAt: '2026-12-14T18:00:00.000Z',
+  origin: 'usuario',
+  frontId: 'direito_constitucional',
+  topicIds: ['M036.01'],
+  netMinutes: 90,
+  correctCount: 5,
+  totalAttempted: 10,
+  confidence: 'inseguro',
+  summary: 'Simulado FUMARC avulso (Direito Constitucional)',
+  payload: {
+    manualAvulso: true,
+    markTheoryStudied: false,
+  },
+});
+const afterManual = applyDiaryEvent(afterClose55, manualSimuladoEvent).nextState;
+assert.deepEqual(afterManual.frontCursors.direito_constitucional, cursorBeforeManual);
+assert.equal(afterManual.cycleTurnIndex, cycleBeforeManual);
+assert.equal(afterManual.topicProgress['M036.01'].practiceCount, 10);
+assert.equal(afterManual.topicProgress['M036.01'].correctCount, 5);
+assert.equal(afterManual.topicProgress['M036.01'].netMinutes, 90);
+
+const analytics = computeEstudeiAnalytics(afterManual, '2026-12-14');
+assert.equal(analytics.currentStreakDays, 1);
+assert.equal(analytics.bestStreakDays, 1);
+assert.equal(analytics.currentWeekMinutes, 200); // 55 + 55 + 90
+assert.ok(analytics.weakSpotsMap.some((w) => w.topicId === 'M036.01' && w.accuracyPercent === 50));
+
 console.log('TODOS OS TESTES DE MOTOR E REGRAS PASSARAM COM SUCESSO.');
+
 

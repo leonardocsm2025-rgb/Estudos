@@ -74,6 +74,7 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
 
   // Method 06 handbook generator
   const [selectedTopicId, setSelectedTopicId] = useState('M067.01');
+  const [handbookTopicFilter, setHandbookTopicFilter] = useState('');
   const [handbookLoading, setHandbookLoading] = useState(false);
   const [handbookError, setHandbookError] = useState<string | null>(null);
 
@@ -116,9 +117,28 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
     onLocalPdfLoaded(volumeCode);
   };
 
+  const method06Handbooks = useMemo(
+    () =>
+      state.handbooks.filter(
+        (h) => !h.id.startsWith('rev8020_') && !h.id.startsWith('base_'),
+      ),
+    [state.handbooks],
+  );
+
+  const filteredHandbookTopics = useMemo(() => {
+    const q = handbookTopicFilter.trim().toLowerCase();
+    if (!q) return CANONICAL_TOPICS;
+    return CANONICAL_TOPICS.filter(
+      (t) =>
+        t.id.toLowerCase().includes(q) ||
+        t.title.toLowerCase().includes(q) ||
+        t.groupCode.toLowerCase().includes(q),
+    );
+  }, [handbookTopicFilter]);
+
   const existingHandbookForTopic = useMemo(
-    () => state.handbooks.find((h) => h.topicId === selectedTopicId) ?? null,
-    [state.handbooks, selectedTopicId],
+    () => method06Handbooks.find((h) => h.topicId === selectedTopicId) ?? null,
+    [method06Handbooks, selectedTopicId],
   );
 
   const handleGenerateHandbook = async () => {
@@ -535,13 +555,20 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
             <p className="text-xs sm:text-sm text-[#4B5563]">
               Seleciona o trecho exato no Drive quando disponível, aplica as 7 seções canônicas do Método 06 e declara lacunas de fonte sem inventar conteúdo.
             </p>
+            <input
+              type="text"
+              value={handbookTopicFilter}
+              onChange={(e) => setHandbookTopicFilter(e.target.value)}
+              placeholder="Filtrar entre os 452 pontos do edital (código M... ou palavra-chave)..."
+              className="w-full px-3 py-2 rounded border border-[#E5E7EB] bg-[#FAF9F6] text-xs text-[#111827]"
+            />
             <div className="flex flex-col sm:flex-row gap-3">
               <select
                 value={selectedTopicId}
                 onChange={(e) => setSelectedTopicId(e.target.value)}
                 className="flex-1 px-3 py-2 rounded border border-[#D1D5DB] bg-white text-sm text-[#111827]"
               >
-                {CANONICAL_TOPICS.slice(0, 120).map((t) => (
+                {filteredHandbookTopics.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.id} — {t.title}
                   </option>
@@ -551,7 +578,7 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
                 type="button"
                 disabled={handbookLoading}
                 onClick={handleGenerateHandbook}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] disabled:opacity-60"
+                className="inline-flex items-center justify-center gap-2 px-5 py-2 rounded bg-[#1E3A8A] text-white text-sm font-medium hover:bg-[#172554] disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <Sparkles className="w-4 h-4" />
                 {handbookLoading
@@ -573,7 +600,7 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
             )}
           </div>
 
-          {state.handbooks.map((hb) => (
+          {method06Handbooks.map((hb) => (
             <div key={hb.id} className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-3">
                 <h3 className="font-serif text-lg font-semibold text-[#111827]">{hb.title}</h3>
