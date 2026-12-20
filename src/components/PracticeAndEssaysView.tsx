@@ -17,15 +17,23 @@ import {
 } from '../data/canonicalRegistry';
 import { formatDateBr, getTodaySaoPaulo, addDaysSaoPaulo } from '../engine/spacedRepetition';
 import { requestDoubtExplanation, requestEssayGrade } from '../services/apiClient';
+import {
+  countCanonicalQuestionsForTopic,
+  getHighlightsForTopic,
+  toHighlightPromptItems,
+} from '../services/reviewSummaryHelper';
 import type {
   DriveFileMapping,
   DoubtEntry,
   ErrorNotebookEntry,
   EssayRecord,
   FrontId,
+  PdfHighlight,
   UserStudyState,
 } from '../types/study';
 import { DrivePageViewer } from './DrivePageViewer';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { WeakSpotQuestionLab } from './WeakSpotQuestionLab';
 
 interface PracticeAndEssaysViewProps {
   state: UserStudyState;
@@ -37,6 +45,8 @@ interface PracticeAndEssaysViewProps {
   onToggleErrorResolved: (entry: ErrorNotebookEntry) => Promise<void>;
   onSaveDoubt: (doubt: DoubtEntry) => Promise<void>;
   onSaveEssay: (essay: EssayRecord) => Promise<void>;
+  onSaveHighlight?: (highlight: PdfHighlight) => Promise<void>;
+  onDeleteHighlight?: (highlightId: string) => Promise<void>;
   onRecordPracticeBatch: (input: {
     topicId: string;
     total: number;
@@ -47,7 +57,7 @@ interface PracticeAndEssaysViewProps {
   onEnsureEssaysLoaded?: () => Promise<void>;
 }
 
-type PracticeTab = 'banco' | 'caderno101' | 'erros' | 'redacao';
+type PracticeTab = 'banco' | 'ineditas_ia' | 'caderno101' | 'erros' | 'redacao';
 
 export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
   state,
@@ -59,6 +69,8 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
   onToggleErrorResolved,
   onSaveDoubt,
   onSaveEssay,
+  onSaveHighlight,
+  onDeleteHighlight,
   onRecordPracticeBatch,
   onEnsureDoubtsLoaded,
   onEnsureEssaysLoaded,
@@ -66,6 +78,11 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
   const [tab, setTab] = useState<PracticeTab>('banco');
   const [search, setSearch] = useState('');
   const [showCadernoViewer, setShowCadernoViewer] = useState<number | null>(null);
+  const [aiTopicFilterMode, setAiTopicFilterMode] = useState<'sem_banco' | 'todos'>('sem_banco');
+  const [aiQuestionTopicId, setAiQuestionTopicId] = useState<string>(() => {
+    const firstZero = CANONICAL_TOPICS.find((t) => countCanonicalQuestionsForTopic(t.id) === 0);
+    return firstZero?.id ?? 'M067.01';
+  });
 
   useEffect(() => {
     if (tab === 'erros') {
@@ -187,12 +204,14 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
     setDoubtError(null);
     try {
       const topic = CANONICAL_TOPICS.find((t) => t.id === doubtTopicId);
+      const topicHighlights = getHighlightsForTopic(state, doubtTopicId);
       const res = await requestDoubtExplanation({
         topicId: doubtTopicId,
         topicTitle: topic?.title ?? doubtTopicId,
         frontLabel: topic?.primaryFrontId ?? 'direito_trabalho',
         question: cleaned,
         sourceRef: topic?.localizacao ?? 'Edital TRT3',
+        highlights: toHighlightPromptItems(topicHighlights),
       });
       const doubt: DoubtEntry = {
         id: `dbt_${Date.now()}`,
@@ -272,9 +291,10 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
       </div>
 
       {/* Subtabs */}
-      <div className="flex flex-wrap gap-2 border-b border-[#E5E7EB] pb-3">
+      <div className="flex flex-wrap gap-2 border-b border-[#E5E7EB] dark:border-slate-700 pb-3">
         {[
           { id: 'banco', label: 'Banco (2.615) & LBI' },
+          { id: 'ineditas_ia', label: 'Questões Inéditas (IA)' },
           { id: 'caderno101', label: 'Caderno 101 FUMARC (60 itens)' },
           { id: 'erros', label: 'Caderno de Erros & Dúvidas' },
           { id: 'redacao', label: 'Oficina de Redação (50 pts)' },
@@ -285,14 +305,80 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
             onClick={() => setTab(t.id as PracticeTab)}
             className={`px-3.5 py-1.5 rounded text-xs font-medium ${
               tab === t.id
-                ? 'bg-[#1E3A8A] text-white'
-                : 'bg-white border border-[#E5E7EB] text-[#111827] hover:bg-[#F1F5F9]'
+                ? 'bg-[#1E3A8A] dark:bg-sky-600 text-white'
+                : 'bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700 text-[#111827] dark:text-slate-200 hover:bg-[#F1F5F9] dark:hover:bg-slate-800'
             }`}
           >
             {t.label}
           </button>
         ))}
       </div>
+
+      {/* Tab 1b: Conditional AI Weak-Spot / Missing-Bank Question Generator */}
+      {tab === 'ineditas_ia' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700 rounded-lg p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-[#111827] dark:text-slate-100">
+                Escolha o tópico para gerar questões inéditas (prioridade para assuntos sem questões no banco)
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiTopicFilterMode('sem_banco');
+                    const firstZero = CANONICAL_TOPICS.find(
+                      (t) => countCanonicalQuestionsForTopic(t.id) === 0,
+                    );
+                    if (firstZero) setAiQuestionTopicId(firstZero.id);
+                  }}
+                  className={`px-2.5 py-1 rounded border ${
+                    aiTopicFilterMode === 'sem_banco'
+                      ? 'bg-[#1E3A8A] dark:bg-sky-600 text-white border-[#1E3A8A]'
+                      : 'border-[#E5E7EB] dark:border-slate-700 text-[#374151] dark:text-slate-300'
+                  }`}
+                >
+                  Sem questões no banco
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiTopicFilterMode('todos')}
+                  className={`px-2.5 py-1 rounded border ${
+                    aiTopicFilterMode === 'todos'
+                      ? 'bg-[#1E3A8A] dark:bg-sky-600 text-white border-[#1E3A8A]'
+                      : 'border-[#E5E7EB] dark:border-slate-700 text-[#374151] dark:text-slate-300'
+                  }`}
+                >
+                  Todos os 452 pontos
+                </button>
+              </div>
+            </div>
+
+            <select
+              value={aiQuestionTopicId}
+              onChange={(e) => setAiQuestionTopicId(e.target.value)}
+              className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-[#111827] dark:text-slate-100"
+            >
+              {(aiTopicFilterMode === 'sem_banco'
+                ? CANONICAL_TOPICS.filter((t) => countCanonicalQuestionsForTopic(t.id) === 0)
+                : CANONICAL_TOPICS
+              ).map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.id} — {t.title} ({countCanonicalQuestionsForTopic(t.id)} no banco)
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <WeakSpotQuestionLab
+            state={state}
+            topicId={aiQuestionTopicId}
+            driveMappings={driveMappings}
+            onRecordPracticeBatch={onRecordPracticeBatch}
+            onSaveErrorEntry={onSaveErrorEntry}
+          />
+        </div>
+      )}
 
       {/* Tab 1: Question Index + Practice Registration + Incidence */}
       {tab === 'banco' && (
@@ -438,10 +524,14 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
               physicalPage={showCadernoViewer}
               originPage={showCadernoViewer}
               materialCode="Caderno 101"
+              topicId="CADERNO_101"
               driveMappings={driveMappings}
               hasDriveToken={hasDriveToken}
               onAuthorizeDrive={onAuthorizeDrive}
               onLocalPdfLoaded={onLocalPdfLoaded}
+              highlights={state.highlights}
+              onSaveHighlight={onSaveHighlight}
+              onDeleteHighlight={onDeleteHighlight}
             />
           )}
 
@@ -645,46 +735,44 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
                 className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs"
               />
               {matchedSavedDoubt && (
-                <div className="p-3 rounded bg-[#F0FDF4] border border-[#BBF7D0] space-y-2 text-xs text-[#166534]">
+                <div className="p-3 rounded bg-[#F0FDF4] dark:bg-emerald-950/40 border border-[#BBF7D0] dark:border-emerald-800 space-y-2 text-xs text-[#166534] dark:text-emerald-200">
                   <div className="font-semibold">
                     Esta dúvida já foi respondida e salva em {matchedSavedDoubt.topicId} (reaproveitada sem gastar cota da IA):
                   </div>
-                  <div className="text-[#111827] whitespace-pre-wrap leading-relaxed bg-white p-2.5 rounded border border-[#E5E7EB]">
-                    {matchedSavedDoubt.aiExplanation}
+                  <div className="bg-white dark:bg-slate-900 p-3 rounded border border-[#E5E7EB] dark:border-slate-700">
+                    <MarkdownRenderer content={matchedSavedDoubt.aiExplanation} showActions={false} />
                   </div>
                   <button
                     type="button"
                     disabled={doubtLoading}
                     onClick={() => void handleAskDoubt(undefined, true)}
-                    className="px-3 py-1.5 rounded border border-[#1E3A8A] text-[#1E3A8A] bg-white font-medium hover:bg-[#F1F5F9]"
+                    className="px-3 py-1.5 rounded border border-[#1E3A8A] dark:border-sky-500 text-[#1E3A8A] dark:text-sky-300 bg-white dark:bg-slate-900 font-medium hover:bg-[#F1F5F9] dark:hover:bg-slate-800"
                   >
                     Pedir nova resposta à IA mesmo assim
                   </button>
                 </div>
               )}
               {doubtError && (
-                <div className="p-2.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                <div className="p-2.5 rounded bg-[#FEF2F2] dark:bg-red-950/50 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
                   {doubtError}
                 </div>
               )}
               <button
                 type="submit"
                 disabled={doubtLoading}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1E3A8A] dark:bg-sky-600 text-white text-xs font-medium hover:bg-[#172554] dark:hover:bg-sky-500 disabled:opacity-60"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {doubtLoading ? 'Consultando tutoria...' : 'Explicar e salvar dúvida'}
               </button>
             </form>
 
-            <div className="bg-white border border-[#E5E7EB] rounded-lg divide-y divide-[#E5E7EB]">
+            <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700 rounded-lg divide-y divide-[#E5E7EB] dark:divide-slate-800">
               {state.doubts.map((d) => (
                 <div key={d.id} className="p-4 space-y-2 text-xs">
-                  <div className="font-mono font-semibold text-[#1E3A8A]">{d.topicId}</div>
-                  <div className="font-medium text-[#111827]">{d.question}</div>
-                  <div className="text-[#374151] whitespace-pre-wrap leading-relaxed">
-                    {d.aiExplanation}
-                  </div>
+                  <div className="font-mono font-semibold text-[#1E3A8A] dark:text-sky-300">{d.topicId}</div>
+                  <div className="font-medium text-[#111827] dark:text-slate-100">{d.question}</div>
+                  <MarkdownRenderer content={d.aiExplanation} />
                 </div>
               ))}
             </div>
@@ -805,8 +893,10 @@ export const PracticeAndEssaysView: React.FC<PracticeAndEssaysViewProps> = ({
                   <div>Morfossintaxe: {es.scores.morfossintaxe}/10</div>
                   <div>Ort./Pont.: {es.scores.pontuacaoAcentuacaoOrtografia}/10</div>
                 </div>
-                <p className="text-[#374151] leading-relaxed">{es.feedback}</p>
-                <div className="p-2.5 rounded bg-[#F1F5F9] text-[#111827]">
+                <div className="pt-1">
+                  <MarkdownRenderer content={es.feedback} showActions={false} />
+                </div>
+                <div className="p-2.5 rounded bg-[#F1F5F9] dark:bg-slate-800 text-[#111827] dark:text-slate-100">
                   <strong>Foco de reescrita:</strong> {es.rewriteFocus}
                 </div>
                 <button

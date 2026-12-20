@@ -51,46 +51,46 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="font-serif text-3xl font-semibold text-[#111827]">
+          <h1 className="font-serif text-3xl font-semibold text-[#111827] dark:text-slate-100">
             Edital verticalizado e sequência dos 452 pontos
           </h1>
-          <p className="text-xs sm:text-sm text-[#4B5563]">
+          <p className="text-xs sm:text-sm text-[#4B5563] dark:text-slate-400">
             Edital 01/2022 Cargo 101 + Retificação Informática · {INGESTION_REPORT.totals.uniqueTopicIds} pontos únicos ({INGESTION_REPORT.totals.frontViewRows} linhas nas 8 frentes devido a {INGESTION_REPORT.totals.sharedLinks} vínculos compartilhados entre Administrativo e Legislação) · {INGESTION_REPORT.totals.canonicalGroups} grupos canônicos.
           </p>
         </div>
         <button
           type="button"
           onClick={() => setShowNormativePanel((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9] self-start"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 self-start"
         >
-          <AlertCircle className="w-4 h-4 text-[#B45309]" />
+          <AlertCircle className="w-4 h-4 text-[#B45309] dark:text-amber-400" />
           {showNormativePanel ? 'Ocultar alertas e auxiliares' : 'Alertas normativos e 8 auxiliares'}
         </button>
       </div>
 
       {showNormativePanel && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-white border border-[#E5E7EB] rounded-lg p-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6">
           <div className="space-y-3">
-            <h2 className="font-serif text-lg font-semibold text-[#111827]">
+            <h2 className="font-serif text-lg font-semibold text-[#111827] dark:text-slate-100">
               Alertas normativos ({NORMATIVE_ALERTS.length})
             </h2>
-            <ul className="space-y-2 text-xs text-[#374151]">
+            <ul className="space-y-2 text-xs text-[#374151] dark:text-slate-300">
               {NORMATIVE_ALERTS.map((a) => (
-                <li key={a.pontos} className="border-b border-[#F1F5F9] pb-2">
-                  <span className="font-mono font-semibold text-[#B45309]">{a.pontos}: </span>
+                <li key={a.pontos} className="border-b border-[#F1F5F9] dark:border-slate-800 pb-2">
+                  <span className="font-mono font-semibold text-[#B45309] dark:text-amber-400">{a.pontos}: </span>
                   <span>{a.descricao}</span>
                 </li>
               ))}
             </ul>
           </div>
           <div className="space-y-3">
-            <h2 className="font-serif text-lg font-semibold text-[#111827]">
+            <h2 className="font-serif text-lg font-semibold text-[#111827] dark:text-slate-100">
               Códigos auxiliares de acervo ({AUXILIARY_CODES.length})
             </h2>
-            <ul className="space-y-2 text-xs text-[#374151]">
+            <ul className="space-y-2 text-xs text-[#374151] dark:text-slate-300">
               {AUXILIARY_CODES.map((aux) => (
-                <li key={aux.id} className="border-b border-[#F1F5F9] pb-2">
-                  <span className="font-mono font-semibold text-[#1E3A8A]">{aux.id}</span> ·{' '}
+                <li key={aux.id} className="border-b border-[#F1F5F9] dark:border-slate-800 pb-2">
+                  <span className="font-mono font-semibold text-[#1E3A8A] dark:text-sky-400">{aux.id}</span> ·{' '}
                   <strong>{aux.assunto}</strong> — {aux.uso}
                 </li>
               ))}
@@ -113,7 +113,7 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
               className={`px-3.5 py-2 rounded border text-xs font-medium transition-colors ${
                 active
                   ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white'
-                  : 'bg-white border-[#E5E7EB] text-[#111827] hover:bg-[#F1F5F9]'
+                  : 'bg-white dark:bg-slate-900 border-[#E5E7EB] dark:border-slate-700 text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800'
               }`}
             >
               <span>{m.shortLabel}</span>
@@ -127,17 +127,17 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
       </div>
 
       {/* Front Control Bar */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-serif text-xl font-semibold text-[#111827]">
+            <h2 className="font-serif text-xl font-semibold text-[#111827] dark:text-slate-100">
               {frontMeta.label}
             </h2>
-            <span className="text-xs font-mono text-[#6B7280]">
+            <span className="text-xs font-mono text-[#6B7280] dark:text-slate-400">
               Cursor atual: {frontCursor.currentTopicId}
             </span>
           </div>
-          <p className="text-xs text-[#4B5563]">
+          <p className="text-xs text-[#4B5563] dark:text-slate-400">
             Entrada segura: {frontMeta.entrySourceDetail}
           </p>
         </div>
@@ -148,8 +148,8 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
             onClick={() => onToggleFrontActive(selectedFront)}
             className={`px-3 py-1.5 rounded border text-xs font-medium ${
               isFrontActive
-                ? 'border-[#1E3A8A] bg-[#EEF2FF] text-[#1E3A8A]'
-                : 'border-[#E5E7EB] bg-white text-[#111827]'
+                ? 'border-[#1E3A8A] dark:border-sky-600 bg-[#EEF2FF] dark:bg-sky-950/60 text-[#1E3A8A] dark:text-sky-300'
+                : 'border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#111827] dark:text-slate-100'
             }`}
           >
             {isFrontActive ? 'No ciclo ativo' : 'Adicionar ao ciclo (1–8)'}
@@ -159,16 +159,16 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
             <button
               type="button"
               onClick={() => onToggleFrontPaused(selectedFront)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#F1F5F9]"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800"
             >
               {frontCursor.paused ? (
                 <>
-                  <PlayCircle className="w-3.5 h-3.5 text-[#15803D]" />
+                  <PlayCircle className="w-3.5 h-3.5 text-[#15803D] dark:text-emerald-400" />
                   Retomar frente
                 </>
               ) : (
                 <>
-                  <PauseCircle className="w-3.5 h-3.5 text-[#B45309]" />
+                  <PauseCircle className="w-3.5 h-3.5 text-[#B45309] dark:text-amber-400" />
                   Pausar sem punição
                 </>
               )}
@@ -181,7 +181,7 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
             onChange={(e) =>
               onChangeFrontFormat(selectedFront, e.target.value as StudyFormat)
             }
-            className="px-2.5 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827]"
+            className="px-2.5 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-[#111827] dark:text-slate-100"
           >
             <option value="pdf">Formato: PDF</option>
             <option value="video">Formato: Vídeo</option>
@@ -192,19 +192,19 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
 
       {/* Search */}
       <div className="relative">
-        <Search className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <Search className="w-4 h-4 text-[#6B7280] dark:text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           type="text"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Filtrar por código (M072.02), título ou apostila (G28, H06)..."
-          className="w-full pl-10 pr-4 py-2.5 rounded border border-[#E5E7EB] bg-white text-sm text-[#111827]"
+          className="w-full pl-10 pr-4 py-2.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#111827] dark:text-slate-100"
         />
       </div>
 
       {/* Ordered Syllabus Table */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg overflow-hidden">
-        <div className="divide-y divide-[#E5E7EB]">
+      <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg overflow-hidden">
+        <div className="divide-y divide-[#E5E7EB] dark:divide-slate-800">
           {filteredRows.map((row) => {
             const prog = state.topicProgress[row.id];
             const group = GROUP_BY_CODE[row.groupCode];
@@ -219,25 +219,25 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
             return (
               <div
                 key={`${row.frontId}_${row.groupCode}_${row.id}`}
-                className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6]"
+                className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 hover:bg-[#FAF9F6] dark:hover:bg-slate-800/60"
               >
                 <div className="space-y-1 max-w-3xl">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <span className="font-mono font-semibold text-[#1E3A8A]">
+                    <span className="font-mono font-semibold text-[#1E3A8A] dark:text-sky-400">
                       {row.id}
                     </span>
-                    <span className="font-mono text-[#6B7280]">
+                    <span className="font-mono text-[#6B7280] dark:text-slate-400">
                       · {row.groupCode} ({group?.title})
                     </span>
                     {row.isSharedLink && (
-                      <span className="inline-flex items-center gap-1 text-[#6B7280] font-medium">
+                      <span className="inline-flex items-center gap-1 text-[#6B7280] dark:text-slate-400 font-medium">
                         <Link2 className="w-3 h-3" />
                         Vínculo compartilhado com Administrativo (contado 1x no consolidado)
                       </span>
                     )}
                   </div>
-                  <div className="text-sm font-medium text-[#111827]">{row.title}</div>
-                  <div className="text-xs text-[#4B5563]">
+                  <div className="text-sm font-medium text-[#111827] dark:text-slate-100">{row.title}</div>
+                  <div className="text-xs text-[#4B5563] dark:text-slate-400">
                     {row.localizacao || 'Localização conforme grupo canônico'}
                   </div>
                 </div>
@@ -247,16 +247,16 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
                     <div
                       className={
                         prog?.retained
-                          ? 'text-[#15803D] font-semibold'
+                          ? 'text-[#15803D] dark:text-emerald-400 font-semibold'
                           : prog?.theoryStudied
-                            ? 'text-[#1E3A8A]'
-                            : 'text-[#6B7280]'
+                            ? 'text-[#1E3A8A] dark:text-sky-400'
+                            : 'text-[#6B7280] dark:text-slate-400'
                       }
                     >
                       {statusText}
                     </div>
                     {prog && prog.practiceCount > 0 && (
-                      <div className="text-[#6B7280]">
+                      <div className="text-[#6B7280] dark:text-slate-400">
                         {prog.correctCount}/{prog.practiceCount} questões
                       </div>
                     )}
@@ -264,7 +264,7 @@ export const SyllabusMatrixView: React.FC<SyllabusMatrixViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onLaunchTopicSession(row.id, selectedFront)}
-                    className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#111827] hover:bg-[#F1F5F9]"
+                    className="px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800"
                   >
                     Abrir ponto
                   </button>

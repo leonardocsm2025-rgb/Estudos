@@ -182,21 +182,21 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#111827]/50 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#111827]/60 backdrop-blur-[1px] flex items-center justify-center p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="manual-study-modal-title"
     >
-      <div className="bg-white border border-[#E5E7EB] rounded-lg w-full max-w-2xl shadow-lg overflow-hidden my-auto">
-        <div className="px-6 py-4 bg-[#FAF9F6] border-b border-[#E5E7EB] flex items-center justify-between gap-4">
+      <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg w-full max-w-2xl shadow-lg overflow-hidden my-auto">
+        <div className="px-6 py-4 bg-[#FAF9F6] dark:bg-slate-950 border-b border-[#E5E7EB] dark:border-slate-800 flex items-center justify-between gap-4">
           <div>
             <h2
               id="manual-study-modal-title"
-              className="font-serif text-xl font-semibold text-[#111827]"
+              className="font-serif text-xl font-semibold text-[#111827] dark:text-slate-100"
             >
               Registrar estudo manual avulso
             </h2>
-            <p className="text-xs text-[#6B7280] mt-0.5">
+            <p className="text-xs text-[#6B7280] dark:text-slate-400 mt-0.5">
               Adiciona horas líquidas, questões e histórico real sem alterar os cursores do ciclo guiado.
             </p>
           </div>
@@ -204,7 +204,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Fechar janela"
-            className="p-1.5 rounded border border-[#E5E7EB] bg-white text-[#4B5563] hover:text-[#111827]"
+            className="p-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#4B5563] dark:text-slate-300 hover:text-[#111827] dark:hover:text-white"
           >
             <X className="w-4 h-4" />
           </button>
@@ -213,7 +213,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
         <form onSubmit={handleSubmit} className="p-6 space-y-5">
           {/* Type Selector */}
           <div className="space-y-2">
-            <label className="block text-xs font-medium text-[#374151]">
+            <label className="block text-xs font-medium text-[#374151] dark:text-slate-300">
               Tipo de registro
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -226,12 +226,12 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                     onClick={() => handleTypeChange(opt.id)}
                     className={`p-3 rounded border text-left transition-colors ${
                       active
-                        ? 'border-[#1E3A8A] bg-[#EFF6FF] text-[#111827]'
-                        : 'border-[#E5E7EB] bg-white text-[#4B5563] hover:bg-[#FAF9F6]'
+                        ? 'border-[#1E3A8A] dark:border-sky-500 bg-[#EFF6FF] dark:bg-sky-950/50 text-[#111827] dark:text-slate-100'
+                        : 'border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-950 text-[#4B5563] dark:text-slate-300 hover:bg-[#FAF9F6] dark:hover:bg-slate-800'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-[#111827]">{opt.label}</div>
-                    <div className="text-[11px] text-[#6B7280] mt-0.5 leading-snug">
+                    <div className="text-xs font-semibold text-[#111827] dark:text-slate-100">{opt.label}</div>
+                    <div className="text-[11px] text-[#6B7280] dark:text-slate-400 mt-0.5 leading-snug">
                       {opt.hint}
                     </div>
                   </button>
@@ -242,7 +242,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Data do estudo
               </label>
               <input
@@ -250,18 +250,18 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                 value={dateStr}
                 max={getTodaySaoPaulo()}
                 onChange={(e) => setDateStr(e.target.value)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs font-mono text-[#111827]"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono text-[#111827] dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Disciplina / Frente principal
               </label>
               <select
                 value={frontId}
                 onChange={(e) => handleFrontChange(e.target.value as FrontId)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs text-[#111827] bg-white"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 text-xs text-[#111827] dark:text-slate-100 bg-white dark:bg-slate-950"
               >
                 {ALL_FRONT_IDS.map((fid) => (
                   <option key={fid} value={fid}>
@@ -275,7 +275,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
           {/* Full 452-topic searchable selector */}
           <div className="space-y-2">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <label className="text-xs font-medium text-[#374151]">
+              <label className="text-xs font-medium text-[#374151] dark:text-slate-300">
                 Ponto do edital ({filteredTopics.length} disponíveis)
               </label>
               <input
@@ -283,13 +283,13 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                 value={topicFilter}
                 onChange={(e) => setTopicFilter(e.target.value)}
                 placeholder="Filtrar por código (ex.: M067.01) ou assunto..."
-                className="w-full sm:w-72 px-2.5 py-1.5 rounded border border-[#D1D5DB] text-xs"
+                className="w-full sm:w-72 px-2.5 py-1.5 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-[#111827] dark:text-slate-100"
               />
             </div>
             <select
               value={topicId}
               onChange={(e) => setTopicId(e.target.value)}
-              className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs font-mono text-[#111827] bg-white"
+              className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 text-xs font-mono text-[#111827] dark:text-slate-100 bg-white dark:bg-slate-950"
             >
               {type === 'simulado' && (
                 <option value="__GERAL__">
@@ -307,7 +307,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
           {/* Metrics Row */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Tempo líquido (min)
               </label>
               <input
@@ -316,12 +316,12 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                 max={720}
                 value={netMinutes}
                 onChange={(e) => setNetMinutes(Math.max(0, Number(e.target.value)))}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs font-mono tabular-nums"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-[#111827] dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Questões feitas
               </label>
               <input
@@ -334,12 +334,12 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                   setQuestionsAttempted(val);
                   if (questionsCorrect > val) setQuestionsCorrect(val);
                 }}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs font-mono tabular-nums"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-[#111827] dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Acertos
               </label>
               <input
@@ -352,18 +352,18 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
                     Math.max(0, Math.min(questionsAttempted, Number(e.target.value))),
                   )
                 }
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs font-mono tabular-nums"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-mono tabular-nums text-[#111827] dark:text-slate-100"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#374151] mb-1">
+              <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
                 Confiança
               </label>
               <select
                 value={confidence}
                 onChange={(e) => setConfidence(e.target.value as ConfidenceLevel)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs bg-white"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 text-xs bg-white dark:bg-slate-950 text-[#111827] dark:text-slate-100"
               >
                 <option value="seguro">Seguro</option>
                 <option value="inseguro">Inseguro</option>
@@ -374,7 +374,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
           </div>
 
           {type === 'sessao' && selectedTopic && (
-            <label className="flex items-start gap-2.5 p-3 rounded border border-[#E5E7EB] bg-[#FAF9F6] text-xs text-[#374151] cursor-pointer">
+            <label className="flex items-start gap-2.5 p-3 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 text-xs text-[#374151] dark:text-slate-300 cursor-pointer">
               <input
                 type="checkbox"
                 checked={markTheoryStudied}
@@ -388,7 +388,7 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
           )}
 
           <div>
-            <label className="block text-xs font-medium text-[#374151] mb-1">
+            <label className="block text-xs font-medium text-[#374151] dark:text-slate-300 mb-1">
               Descrição / Observação (opcional)
             </label>
             <input
@@ -396,21 +396,21 @@ export const ManualStudyModal: React.FC<ManualStudyModalProps> = ({
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="Ex.: Simulado FUMARC 01, Videoaula 04 prof. Aragonê, Bateria QConcursos..."
-              className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-xs"
+              className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-[#111827] dark:text-slate-100"
             />
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+            <div className="p-3 rounded bg-[#FEF2F2] dark:bg-red-950/60 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
               {errorMsg}
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E5E7EB]">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E5E7EB] dark:border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#4B5563] hover:bg-[#F1F5F9]"
+              className="px-4 py-2 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#4B5563] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800"
             >
               Cancelar
             </button>

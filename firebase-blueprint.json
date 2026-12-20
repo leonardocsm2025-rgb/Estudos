@@ -539,6 +539,67 @@
         "markdownContent",
         "createdAt"
       ]
+    },
+    "PdfHighlightDoc": {
+      "title": "PdfHighlightDoc",
+      "description": "Trecho grifado pelo candidato no PDF com etiqueta e nota opcional para priorizar revisões e resumos por IA.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topicId": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "materialCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "volumeCode": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "originPage": {
+          "type": "integer"
+        },
+        "physicalPage": {
+          "type": "integer"
+        },
+        "quote": {
+          "type": "string",
+          "maxLength": 1500
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "tag": {
+          "type": "string",
+          "enum": ["regra_chave", "excecao", "prazo_artigo"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "id",
+        "topicId",
+        "volumeCode",
+        "physicalPage",
+        "quote",
+        "tag",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -577,6 +638,10 @@
     "/users/{uid}/handbooks/{handbookId}": {
       "schema": { "$ref": "#/entities/HandbookDoc" },
       "description": "Apostilas geradas sob pedido e salvas no catálogo pessoal."
+    },
+    "/users/{uid}/highlights/{highlightId}": {
+      "schema": { "$ref": "#/entities/PdfHighlightDoc" },
+      "description": "Grifos do estudante em páginas de PDF sincronizados para guiar resumos e revisões 80/20."
     }
   }
 }

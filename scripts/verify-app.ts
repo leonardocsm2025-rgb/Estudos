@@ -11,9 +11,11 @@ import {
   parseCommandDeterministic,
 } from '../src/engine/autopilot';
 import {
+  addPdfHighlight,
   applyDiaryEvent,
   createSimpleEvent,
   createZeroState,
+  removePdfHighlight,
 } from '../src/engine/diaryReducer';
 import { validatePrerequisiteGate } from '../src/engine/gatekeeper';
 import {
@@ -22,6 +24,12 @@ import {
   scheduleInitialReview,
 } from '../src/engine/spacedRepetition';
 import { computeEstudeiAnalytics } from '../src/engine/analytics';
+import {
+  countCanonicalQuestionsForTopic,
+  getHighlightsForTopic,
+  toHighlightPromptItems,
+} from '../src/engine/studyHelpers';
+import { CANONICAL_TOPICS } from '../src/data/canonicalRegistry';
 
 console.log('1) Verificando base canônica e início do zero...');
 assert.equal(INGESTION_REPORT.totals.uniqueTopicIds, 452);
@@ -307,6 +315,36 @@ assert.equal(analytics.currentStreakDays, 1);
 assert.equal(analytics.bestStreakDays, 1);
 assert.equal(analytics.currentWeekMinutes, 200); // 55 + 55 + 90
 assert.ok(analytics.weakSpotsMap.some((w) => w.topicId === 'M036.01' && w.accuracyPercent === 50));
+
+console.log('11) Verificando grifos no PDF e detecção condicional de tópicos sem questões no banco...');
+const sampleHighlight = {
+  id: 'hl_test_1',
+  volumeCode: '19',
+  materialCode: 'G27',
+  topicId: 'M067.01',
+  physicalPage: 1187,
+  originPage: 7,
+  quote: 'Princípio da proteção: in dubio pro operario, norma mais favorável e condição mais benéfica.',
+  tag: 'regra_chave' as const,
+  note: 'FCC troca in dubio pro operario por matéria probatória.',
+  createdAt: '2026-12-14T19:00:00.000Z',
+};
+const withHighlight = addPdfHighlight(afterManual, sampleHighlight);
+assert.equal(withHighlight.highlights.length, 1);
+const foundHighlights = getHighlightsForTopic(withHighlight, 'M067.01', 'G27');
+assert.equal(foundHighlights.length, 1);
+const promptItems = toHighlightPromptItems(foundHighlights);
+assert.equal(promptItems[0].tag, 'regra_chave');
+assert.ok(promptItems[0].pageRef?.includes('G27'));
+const afterRemoveHighlight = removePdfHighlight(withHighlight, 'hl_test_1');
+assert.equal(afterRemoveHighlight.highlights.length, 0);
+
+const zeroBankTopics = CANONICAL_TOPICS.filter((t) => countCanonicalQuestionsForTopic(t.id) === 0);
+const coveredBankTopics = CANONICAL_TOPICS.filter((t) => countCanonicalQuestionsForTopic(t.id) > 0);
+assert.ok(coveredBankTopics.length > 0, 'Deve haver tópicos com cobertura no banco oficial');
+console.log(
+  `   Cobertura no banco de 2.615 questões: ${coveredBankTopics.length} tópicos cobertos · ${zeroBankTopics.length} tópicos elegíveis para geração condicional de inéditas (IA).`,
+);
 
 console.log('TODOS OS TESTES DE MOTOR E REGRAS PASSARAM COM SUCESSO.');
 

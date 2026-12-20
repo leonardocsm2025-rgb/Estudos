@@ -279,6 +279,28 @@ service cloud.firestore {
         && isValidString(data.markdownContent, 10, 25000);
     }
 
+    function isValidHighlight(data, uid, highlightId) {
+      return data.keys().hasAll([
+          'ownerId', 'id', 'topicId', 'volumeCode', 'physicalPage',
+          'quote', 'tag', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'id', 'topicId', 'materialCode', 'volumeCode',
+          'originPage', 'physicalPage', 'quote', 'note', 'tag', 'createdAt'
+        ])
+        && data.ownerId == uid
+        && data.ownerId == request.auth.uid
+        && data.id == highlightId
+        && isValidTopicId(data.topicId)
+        && (!('materialCode' in data) || data.materialCode == null || isValidString(data.materialCode, 1, 32))
+        && isValidString(data.volumeCode, 1, 16)
+        && (!('originPage' in data) || data.originPage == null || (data.originPage is int && data.originPage >= 1))
+        && data.physicalPage is int && data.physicalPage >= 1 && data.physicalPage <= 5000
+        && isValidString(data.quote, 3, 1500)
+        && (!('note' in data) || isValidString(data.note, 0, 500))
+        && data.tag in ['regra_chave', 'excecao', 'prazo_artigo'];
+    }
+
     // --- Collection Rules ---
     match /users/{uid} {
       allow get: if isValidId(uid) && isOwner(uid);
@@ -435,6 +457,23 @@ service cloud.firestore {
           && isValidHandbook(incoming(), uid, handbookId)
           && incoming().createdAt is timestamp;
         allow update, delete: if false;
+      }
+
+      match /highlights/{highlightId} {
+        allow get: if isValidId(uid) && isValidId(highlightId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidHighlight(incoming(), uid, highlightId)
+          && incoming().createdAt is timestamp;
+        allow update: if isValidId(uid) && isValidId(highlightId)
+          && isOwner(uid)
+          && isValidHighlight(incoming(), uid, highlightId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().id == existing().id
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['note', 'tag', 'quote']);
+        allow delete: if isValidId(uid) && isValidId(highlightId) && isOwner(uid);
       }
     }
   }

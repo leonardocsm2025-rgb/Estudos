@@ -19,6 +19,7 @@ import type {
   FrontCursor,
   FrontId,
   GeneratedHandbook,
+  PdfHighlight,
   TopicProgress,
   UserStudyState,
 } from '../types/study';
@@ -81,6 +82,7 @@ export function createZeroState(mode: 'real' | 'demo' = 'real'): UserStudyState 
     doubts: [],
     essays: [],
     handbooks: [],
+    highlights: [],
     diaryEvents: [],
     pendingEvents: [],
     processedIdempotencyKeys: [],
@@ -379,6 +381,32 @@ export function addHandbookRecord(
   };
 }
 
+export function addPdfHighlight(
+  state: UserStudyState,
+  highlight: PdfHighlight,
+): UserStudyState {
+  const existingIdx = state.highlights.findIndex((h) => h.id === highlight.id);
+  if (existingIdx >= 0) {
+    const next = [...state.highlights];
+    next[existingIdx] = highlight;
+    return { ...state, highlights: next };
+  }
+  return {
+    ...state,
+    highlights: [highlight, ...state.highlights],
+  };
+}
+
+export function removePdfHighlight(
+  state: UserStudyState,
+  highlightId: string,
+): UserStudyState {
+  return {
+    ...state,
+    highlights: state.highlights.filter((h) => h.id !== highlightId),
+  };
+}
+
 export function exportDiaryJson(state: UserStudyState): string {
   return JSON.stringify(
     {
@@ -425,7 +453,7 @@ export function parseImportPayload(
     };
     const snap = parsed.state ?? (parsed.diaryEvents ? (parsed as unknown as UserStudyState) : null);
     if (!snap || !Array.isArray(snap.diaryEvents)) {
-      throw new Error('JSON inválido: esperado objeto de backup do Diário Estudos TRT 4.1.');
+      throw new Error('JSON inválido: esperado objeto de backup do Diário Estudos TRT 5.0.');
     }
     const newEvents = snap.diaryEvents.filter((e) => !existingKeys.has(e.idempotencyKey));
     return {

@@ -23,12 +23,18 @@ import {
   registerLocalVolumeBytes,
   slicePhysicalPagesBase64,
 } from '../services/drivePdfService';
+import {
+  getHighlightsForTopic,
+  toHighlightPromptItems,
+} from '../services/reviewSummaryHelper';
 import type {
   DriveFileMapping,
   GeneratedHandbook,
+  PdfHighlight,
   UserStudyState,
 } from '../types/study';
 import { DrivePageViewer } from './DrivePageViewer';
+import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface MaterialsCatalogViewProps {
   state: UserStudyState;
@@ -38,6 +44,8 @@ interface MaterialsCatalogViewProps {
   onAuthorizeDrive: () => void;
   onLocalPdfLoaded: (volumeCode: string) => void;
   onSaveHandbook: (handbook: GeneratedHandbook) => Promise<void>;
+  onSaveHighlight?: (highlight: PdfHighlight) => Promise<void>;
+  onDeleteHighlight?: (highlightId: string) => Promise<void>;
   onEnsureHandbooksLoaded?: () => Promise<void>;
 }
 
@@ -51,6 +59,8 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
   onAuthorizeDrive,
   onLocalPdfLoaded,
   onSaveHandbook,
+  onSaveHighlight,
+  onDeleteHighlight,
   onEnsureHandbooksLoaded,
 }) => {
   const [tab, setTab] = useState<CatalogTab>('drive');
@@ -184,6 +194,7 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
         missingSources.push('Trecho depende de consulta ao vídeo ou norma oficial.');
       }
 
+      const topicHighlights = getHighlightsForTopic(state, topic.id, matCode ?? null);
       const res = await requestHandbookMethod06({
         topicId: topic.id,
         topicTitle: topic.title,
@@ -192,13 +203,19 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
         excerptText,
         pdfSliceBase64,
         missingSources,
+        highlights: toHighlightPromptItems(topicHighlights),
       });
 
       const hb: GeneratedHandbook = {
         id: `hb_${Date.now()}`,
         topicId: topic.id,
         title: `Apostila Método 06 — ${topic.id} (${topic.title})`,
-        sourcesUsed: [topic.localizacao || 'Base canônica TRT3'],
+        sourcesUsed: [
+          ...(topicHighlights.length > 0
+            ? [`${topicHighlights.length} grifo(s) do aluno no PDF`]
+            : []),
+          topic.localizacao || 'Base canônica TRT3',
+        ],
         gapsFound: missingSources,
         markdownContent: res.markdownContent,
         createdAt: new Date().toISOString(),
@@ -334,10 +351,14 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
           physicalPage={viewerTarget.physicalPage}
           originPage={viewerTarget.originPage}
           materialCode={viewerTarget.materialCode}
+          topicId={selectedTopicId}
           driveMappings={driveMappings}
           hasDriveToken={hasDriveToken}
           onAuthorizeDrive={onAuthorizeDrive}
           onLocalPdfLoaded={onLocalPdfLoaded}
+          highlights={state.highlights}
+          onSaveHighlight={onSaveHighlight}
+          onDeleteHighlight={onDeleteHighlight}
         />
       )}
 
@@ -601,19 +622,17 @@ export const MaterialsCatalogView: React.FC<MaterialsCatalogViewProps> = ({
           </div>
 
           {method06Handbooks.map((hb) => (
-            <div key={hb.id} className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] pb-3">
-                <h3 className="font-serif text-lg font-semibold text-[#111827]">{hb.title}</h3>
-                <span className="text-xs font-mono text-[#6B7280]">{hb.topicId}</span>
+            <div key={hb.id} className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-700 rounded-lg p-6 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E7EB] dark:border-slate-800 pb-3">
+                <h3 className="font-serif text-lg font-semibold text-[#111827] dark:text-slate-50">{hb.title}</h3>
+                <span className="text-xs font-mono text-[#6B7280] dark:text-slate-400">{hb.topicId}</span>
               </div>
               {hb.gapsFound.length > 0 && (
-                <div className="p-3 rounded bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E]">
+                <div className="p-3 rounded bg-[#FFFBEB] dark:bg-amber-950/50 border border-[#FCD34D] dark:border-amber-800 text-xs text-[#92400E] dark:text-amber-200">
                   Lacunas registradas: {hb.gapsFound.join(' · ')}
                 </div>
               )}
-              <div className="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[70ch]">
-                {hb.markdownContent}
-              </div>
+              <MarkdownRenderer content={hb.markdownContent} titleForPrint={hb.title} />
             </div>
           ))}
         </div>

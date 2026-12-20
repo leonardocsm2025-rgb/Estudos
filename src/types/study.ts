@@ -287,6 +287,38 @@ export interface DriveFileMapping {
   status: 'conectado' | 'nao_encontrado' | 'aguardando_autorizacao';
 }
 
+export type HighlightTag = 'regra_chave' | 'excecao' | 'prazo_artigo';
+
+export interface PdfHighlight {
+  id: string;
+  topicId: string;
+  materialCode: string | null;
+  volumeCode: string;
+  originPage: number | null;
+  physicalPage: number;
+  quote: string;
+  note: string;
+  tag: HighlightTag;
+  createdAt: string;
+}
+
+export interface GeneratedWeakSpotQuestion {
+  id: string;
+  topicId: string;
+  stem: string;
+  options: {
+    letter: 'A' | 'B' | 'C' | 'D' | 'E';
+    text: string;
+  }[];
+  correctLetter: 'A' | 'B' | 'C' | 'D' | 'E';
+  explanation: string;
+  optionNotes: string[];
+  legalBasis: string;
+  difficulty: 'media' | 'dificil';
+  groundedInHighlights: boolean;
+  createdAt: string;
+}
+
 export interface GeneratedHandbook {
   id: string;
   topicId: string;
@@ -316,6 +348,7 @@ export interface UserStudyState {
   doubts: DoubtEntry[];
   essays: EssayRecord[];
   handbooks: GeneratedHandbook[];
+  highlights: PdfHighlight[];
   diaryEvents: DiaryEvent[];
   pendingEvents: DiaryEvent[];
   processedIdempotencyKeys: string[];

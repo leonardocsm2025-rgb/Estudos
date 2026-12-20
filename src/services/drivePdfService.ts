@@ -175,6 +175,49 @@ export async function scanGoogleDriveArquivosFolder(
 export function registerLocalVolumeBytes(volumeCode: string, bytes: Uint8Array): void {
   volumeBytesCache.set(volumeCode, bytes);
   pdfDocCache.delete(volumeCode);
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    void caches
+      .open('estudos-trt-pdf-cache-v1')
+      .then((cache) => {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        return cache.put(
+          `/volume-${volumeCode}.pdf`,
+          new Response(copy, {
+            headers: { 'Content-Type': 'application/pdf' },
+          }),
+        );
+      })
+      .catch(() => {
+        // Ignore storage quota issues
+      });
+  }
+}
+
+export async function hydrateCachedVolumeStatuses(
+  mappings: DriveFileMapping[],
+): Promise<DriveFileMapping[]> {
+  if (typeof window === 'undefined' || !('caches' in window)) return mappings;
+  try {
+    const cache = await caches.open('estudos-trt-pdf-cache-v1');
+    const updated = await Promise.all(
+      mappings.map(async (m) => {
+        if (m.status === 'conectado') return m;
+        const hit = await cache.match(`/volume-${m.volumeCode}.pdf`);
+        if (hit) {
+          return {
+            ...m,
+            driveFileName: m.driveFileName ?? `${m.expectedFileName} (cache offline)`,
+            status: 'conectado' as const,
+          };
+        }
+        return m;
+      }),
+    );
+    return updated;
+  } catch {
+    return mappings;
+  }
 }
 
 export async function ensureVolumeBytes(

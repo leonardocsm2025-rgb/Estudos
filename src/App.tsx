@@ -7,6 +7,7 @@ import { GuidedReviewView } from './components/GuidedReviewView';
 import { GuidedSessionView } from './components/GuidedSessionView';
 import { ManualStudyModal } from './components/ManualStudyModal';
 import { MaterialsCatalogView } from './components/MaterialsCatalogView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OnboardingSetup } from './components/OnboardingSetup';
 import { PracticeAndEssaysView } from './components/PracticeAndEssaysView';
 import { StatisticsView } from './components/StatisticsView';
@@ -26,9 +27,11 @@ import {
   addErrorNotebookEntry,
   addEssayRecord,
   addHandbookRecord,
+  addPdfHighlight,
   applyDiaryEvent,
   createSimpleEvent,
   createZeroState,
+  removePdfHighlight,
   type ImportPreviewSummary,
 } from './engine/diaryReducer';
 import {
@@ -41,14 +44,17 @@ import {
 import { checkApiHealth, requestSessionParse } from './services/apiClient';
 import {
   getInitialDriveMappings,
+  hydrateCachedVolumeStatuses,
   scanGoogleDriveArquivosFolder,
 } from './services/drivePdfService';
 import {
   authorizeDriveOnly,
+  deleteHighlightDoc,
   getInMemoryDriveToken,
   loadDoubtsCollection,
   loadEssaysCollection,
   loadHandbooksCollection,
+  loadHighlightsCollection,
   loadMoreDiaryEventsPage,
   loadUserStudyState,
   saveDiaryEventTransaction,
@@ -56,6 +62,7 @@ import {
   saveErrorNotebookDoc,
   saveEssayDoc,
   saveHandbookDoc,
+  saveHighlightDoc,
   saveOnboardingTransaction,
   signInWithGoogleAndDrive,
   signOutAccount,
@@ -67,7 +74,12 @@ import {
 } from './services/firebase';
 import {
   clearPersistedSessionDraft,
+  loadLocalHighlights,
   loadPersistedSessionDraft,
+  loadThemePreference,
+  saveLocalHighlights,
+  saveThemePreference,
+  type AppTheme,
 } from './services/sessionStorage';
 import type {
   ActiveSessionPlan,
@@ -80,6 +92,7 @@ import type {
   FrontId,
   GatekeeperResult,
   GeneratedHandbook,
+  PdfHighlight,
   ReviewScheduleItem,
   StudyFormat,
   UserStudyState,
@@ -93,8 +106,21 @@ function MainApp() {
 
   // Separate real zero state vs isolated Demo state
   const [realState, setRealState] = useState<UserStudyState>(() => createZeroState('real'));
-  const [demoState, setDemoState] = useState<UserStudyState>(() => createZeroState('demo'));
+  const [demoState, setDemoState] = useState<UserStudyState>(() => ({
+    ...createZeroState('demo'),
+    highlights: loadLocalHighlights('demo', null),
+  }));
   const [mode, setMode] = useState<'real' | 'demo'>('real');
+  const [theme, setTheme] = useState<AppTheme>(() => loadThemePreference());
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    saveThemePreference(theme);
+  }, [theme]);
+
+  const handleToggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
 
   const activeState = mode === 'demo' ? demoState : realState;
 
@@ -157,6 +183,20 @@ function MainApp() {
       .then((h) => setGeminiConfigured(h.geminiConfigured))
       .catch(() => setGeminiConfigured(false));
 
+    void hydrateCachedVolumeStatuses(getInitialDriveMappings())
+      .then((hydrated) => {
+        setDriveMappings((prev) =>
+          prev.map((m) => {
+            if (m.status === 'conectado') return m;
+            const cached = hydrated.find((h) => h.volumeCode === m.volumeCode);
+            return cached?.status === 'conectado' ? cached : m;
+          }),
+        );
+      })
+      .catch(() => {
+        // CacheStorage unavailable in private iframe
+      });
+
     const unsub = subscribeAuthState(async (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
@@ -170,8 +210,20 @@ function MainApp() {
         setMode('real');
         setLoadingUserState(true);
         try {
-          const loaded = await loadUserStudyState(nextUser);
-          setRealState(loaded.state);
+          const [loaded, remoteHighlights] = await Promise.all([
+            loadUserStudyState(nextUser),
+            loadHighlightsCollection(nextUser).catch(() => [] as PdfHighlight[]),
+          ]);
+          const localHighlights = loadLocalHighlights('real', nextUser.uid);
+          const seenH = new Set(remoteHighlights.map((h) => h.id));
+          const mergedHighlights = [
+            ...remoteHighlights,
+            ...localHighlights.filter((h) => !seenH.has(h.id)),
+          ];
+          setRealState({
+            ...loaded.state,
+            highlights: mergedHighlights,
+          });
           setDiaryCursor(loaded.diaryCursor);
           setHasMoreDiaryEvents(loaded.hasMoreDiaryEvents);
           if (loaded.state.onboardingCompleted) {
@@ -198,7 +250,10 @@ function MainApp() {
         }
       } else {
         setHasDriveToken(false);
-        setRealState(createZeroState('real'));
+        setRealState({
+          ...createZeroState('real'),
+          highlights: loadLocalHighlights('real', null),
+        });
         setRestoredSessionNotice(false);
       }
     });
@@ -809,6 +864,40 @@ function MainApp() {
     }
   };
 
+  const handleSaveHighlight = async (highlight: PdfHighlight) => {
+    setActiveState((s) => {
+      const next = addPdfHighlight(s, highlight);
+      saveLocalHighlights(mode, user?.uid ?? null, next.highlights);
+      return next;
+    });
+    if (mode === 'real' && user) {
+      try {
+        await saveHighlightDoc(user, highlight);
+      } catch (err) {
+        setBannerMessage(
+          err instanceof Error
+            ? `Grifo salvo localmente; erro na nuvem: ${err.message}`
+            : 'Grifo salvo localmente neste navegador.',
+        );
+      }
+    }
+  };
+
+  const handleDeleteHighlight = async (highlightId: string) => {
+    setActiveState((s) => {
+      const next = removePdfHighlight(s, highlightId);
+      saveLocalHighlights(mode, user?.uid ?? null, next.highlights);
+      return next;
+    });
+    if (mode === 'real' && user) {
+      try {
+        await deleteHighlightDoc(user, highlightId);
+      } catch {
+        // Keep local deletion smooth
+      }
+    }
+  };
+
   const handleRecordPracticeBatch = async (input: {
     topicId: string;
     total: number;
@@ -918,12 +1007,14 @@ function MainApp() {
   ) as Record<FrontId, StudyFormat>;
 
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#111827] flex flex-col">
+    <div className="min-h-screen bg-[#FAF9F6] dark:bg-[#0B1120] text-[#111827] dark:text-slate-100 flex flex-col pb-16 lg:pb-0 transition-colors">
       <TopBar
         activeSection={section}
         onNavigate={setSection}
         user={user}
         mode={mode}
+        theme={theme}
+        onToggleTheme={handleToggleTheme}
         driveConnectedCount={driveConnectedCount}
         dueReviewsCount={dueReviewsCount}
         onSignIn={handleSignIn}
@@ -932,8 +1023,10 @@ function MainApp() {
         authLoading={authLoading}
       />
 
+      <OfflineIndicator />
+
       {bannerMessage && (
-        <div className="bg-[#FFFBEB] border-b border-[#FCD34D] px-4 py-2 text-xs text-[#92400E] text-center">
+        <div className="bg-[#FFFBEB] dark:bg-amber-950/60 border-b border-[#FCD34D] dark:border-amber-800 px-4 py-2 text-xs text-[#92400E] dark:text-amber-200 text-center">
           <span>{bannerMessage}</span>
           <button
             type="button"
@@ -947,7 +1040,7 @@ function MainApp() {
 
       <main className="flex-1">
         {!authReady || loadingUserState ? (
-          <div className="max-w-3xl mx-auto px-6 py-20 text-center text-sm text-[#4B5563]">
+          <div className="max-w-3xl mx-auto px-6 py-20 text-center text-sm text-[#4B5563] dark:text-slate-400">
             Preparando sua base do Edital TRT-MG 2022...
           </div>
         ) : !activeState.onboardingCompleted ? (
@@ -985,6 +1078,10 @@ function MainApp() {
             onPassGateVerification={handlePassGateVerification}
             onStudyRemediationFirst={handleStudyRemediationFirst}
             onSaveHandbook={handleSaveHandbook}
+            onSaveHighlight={handleSaveHighlight}
+            onDeleteHighlight={handleDeleteHighlight}
+            onRecordPracticeBatch={handleRecordPracticeBatch}
+            onSaveErrorEntry={handleSaveErrorEntry}
             onEnsureHandbooksLoaded={ensureHandbooksLoaded}
             onCancelSession={handleCancelSession}
             onBackToToday={() => setSection('hoje')}
@@ -1000,10 +1097,13 @@ function MainApp() {
         ) : section === 'estatisticas' ? (
           <StatisticsView
             state={activeState}
+            driveMappings={driveMappings}
             hasMoreEvents={hasMoreDiaryEvents}
             loadingMoreEvents={loadingMoreDiary}
             onEnsureAllEventsLoaded={ensureAllDiaryEventsLoaded}
             onLaunchTopicSession={handleLaunchTopicSession}
+            onRecordPracticeBatch={handleRecordPracticeBatch}
+            onSaveErrorEntry={handleSaveErrorEntry}
             onOpenManualStudy={() => setManualModalOpen(true)}
             onNavigate={setSection}
           />
@@ -1024,6 +1124,8 @@ function MainApp() {
             onAuthorizeDrive={handleAuthorizeDrive}
             onLocalPdfLoaded={handleLocalPdfLoaded}
             onSaveHandbook={handleSaveHandbook}
+            onSaveHighlight={handleSaveHighlight}
+            onDeleteHighlight={handleDeleteHighlight}
             onEnsureHandbooksLoaded={ensureHandbooksLoaded}
           />
         ) : section === 'pratica' ? (
@@ -1037,6 +1139,8 @@ function MainApp() {
             onToggleErrorResolved={handleToggleErrorResolved}
             onSaveDoubt={handleSaveDoubt}
             onSaveEssay={handleSaveEssay}
+            onSaveHighlight={handleSaveHighlight}
+            onDeleteHighlight={handleDeleteHighlight}
             onRecordPracticeBatch={handleRecordPracticeBatch}
             onEnsureDoubtsLoaded={ensureDoubtsLoaded}
             onEnsureEssaysLoaded={ensureEssaysLoaded}

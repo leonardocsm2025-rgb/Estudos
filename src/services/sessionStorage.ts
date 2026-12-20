@@ -135,3 +135,80 @@ export function saveLocalReviewSummaryEntry(entry: LocalReviewSummaryEntry): voi
     // Ignore
   }
 }
+
+const HIGHLIGHTS_STORAGE_KEY = 'estudos_trt_highlights_v1';
+
+export function loadLocalHighlights(mode: 'real' | 'demo', uid?: string | null): import('../types/study').PdfHighlight[] {
+  try {
+    const raw = localStorage.getItem(`${HIGHLIGHTS_STORAGE_KEY}_${mode}_${uid || 'anon'}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalHighlights(
+  mode: 'real' | 'demo',
+  uid: string | null | undefined,
+  highlights: import('../types/study').PdfHighlight[],
+): void {
+  try {
+    localStorage.setItem(
+      `${HIGHLIGHTS_STORAGE_KEY}_${mode}_${uid || 'anon'}`,
+      JSON.stringify(highlights.slice(0, 300)),
+    );
+  } catch {
+    // Ignore
+  }
+}
+
+const AI_QUESTIONS_CACHE_KEY = 'estudos_trt_weak_questions_v1';
+
+export function loadLocalGeneratedQuestions(): Record<string, import('../types/study').GeneratedWeakSpotQuestion[]> {
+  try {
+    const raw = localStorage.getItem(AI_QUESTIONS_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalGeneratedQuestionsForTopic(
+  topicId: string,
+  questions: import('../types/study').GeneratedWeakSpotQuestion[],
+): void {
+  try {
+    const current = loadLocalGeneratedQuestions();
+    current[topicId] = questions;
+    localStorage.setItem(AI_QUESTIONS_CACHE_KEY, JSON.stringify(current));
+  } catch {
+    // Ignore
+  }
+}
+
+const THEME_STORAGE_KEY = 'estudos_trt_theme_v1';
+
+export type AppTheme = 'light' | 'dark';
+
+export function loadThemePreference(): AppTheme {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // Ignore
+  }
+  return 'light';
+}
+
+export function saveThemePreference(theme: AppTheme): void {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore
+  }
+}
+

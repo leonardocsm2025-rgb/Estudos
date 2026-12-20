@@ -6,8 +6,11 @@ import {
   BookMarked,
   CheckCircle2,
   Clock,
+  Columns2,
   Eye,
+  Highlighter,
   Lock,
+  Maximize2,
   Pause,
   Play,
   RefreshCw,
@@ -29,8 +32,10 @@ import {
   slicePhysicalPagesBase64,
 } from '../services/drivePdfService';
 import {
+  countCanonicalQuestionsForTopic,
   findSavedCondensedReview,
   generateAndSaveCondensedReview,
+  getHighlightsForTopic,
 } from '../services/reviewSummaryHelper';
 import {
   clearPersistedSessionDraft,
@@ -44,12 +49,16 @@ import type {
   ActiveSessionPlan,
   ConfidenceLevel,
   DriveFileMapping,
+  ErrorNotebookEntry,
   GatekeeperResult,
   GeneratedHandbook,
+  PdfHighlight,
   ReviewScheduleItem,
   UserStudyState,
 } from '../types/study';
 import { DrivePageViewer } from './DrivePageViewer';
+import { MarkdownRenderer } from './MarkdownRenderer';
+import { WeakSpotQuestionLab } from './WeakSpotQuestionLab';
 
 interface GuidedSessionViewProps {
   state: UserStudyState;
@@ -92,6 +101,15 @@ interface GuidedSessionViewProps {
   ) => Promise<void>;
   onStudyRemediationFirst: (gatekeeper: GatekeeperResult) => void;
   onSaveHandbook?: (handbook: GeneratedHandbook) => Promise<void>;
+  onSaveHighlight?: (highlight: PdfHighlight) => Promise<void>;
+  onDeleteHighlight?: (highlightId: string) => Promise<void>;
+  onRecordPracticeBatch?: (input: {
+    topicId: string;
+    total: number;
+    correct: number;
+    note: string;
+  }) => Promise<void>;
+  onSaveErrorEntry?: (entry: ErrorNotebookEntry) => Promise<void>;
   onEnsureHandbooksLoaded?: () => Promise<void>;
   onCancelSession?: () => void;
   onBackToToday: () => void;
@@ -112,6 +130,10 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   onPassGateVerification,
   onStudyRemediationFirst,
   onSaveHandbook,
+  onSaveHighlight,
+  onDeleteHighlight,
+  onRecordPracticeBatch,
+  onSaveErrorEntry,
   onEnsureHandbooksLoaded,
   onCancelSession,
   onBackToToday,
@@ -169,10 +191,18 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     () => initialDraft?.reviewNotes ?? {},
   );
   const [rev8020LoadingMap, setRev8020LoadingMap] = useState<Record<string, boolean>>({});
+  const [rev8020StreamMap, setRev8020StreamMap] = useState<Record<string, string>>({});
   const [rev8020ErrorMap, setRev8020ErrorMap] = useState<Record<string, string>>({});
   const [rev8020LocalMap, setRev8020LocalMap] = useState<
-    Record<string, { markdownContent: string; createdAt: string }>
+    Record<string, { markdownContent: string; createdAt: string; highlightsUsedCount?: number }>
   >({});
+
+  // Split-pane focus mode & quick 80/20 summary from PDF highlights during reading
+  const [splitFocus, setSplitFocus] = useState<boolean>(true);
+  const [sessionRevLoading, setSessionRevLoading] = useState<boolean>(false);
+  const [sessionRevStream, setSessionRevStream] = useState<string>('');
+  const [sessionRevError, setSessionRevError] = useState<string | null>(null);
+  const [showWeakSpotLab, setShowWeakSpotLab] = useState<boolean>(false);
 
   // Practice step local state
   const [showAnswerKey, setShowAnswerKey] = useState<boolean>(
@@ -411,6 +441,37 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
     return () => window.clearInterval(timer);
   }, [running]);
 
+  // Keyboard shortcuts during guided session: Space (stopwatch) and F (split-pane focus)
+  useEffect(() => {
+    if (!plan) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'BUTTON' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setRunning((r) => !r);
+      } else if (
+        (e.key === 'f' || e.key === 'F') &&
+        (currentStage === 'leitura' || currentStage === 'questoes')
+      ) {
+        e.preventDefault();
+        setSplitFocus((s) => !s);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [plan, currentStage]);
+
   const formatTimer = (secs: number) => {
     const m = Math.floor(secs / 60);
     const s = secs % 60;
@@ -492,39 +553,39 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="bg-white border border-[#D97706] rounded-lg p-6 sm:p-8 shadow-sm space-y-6">
+        <div className="bg-white dark:bg-slate-900 border border-[#D97706] rounded-lg p-6 sm:p-8 shadow-sm space-y-6">
           <div className="flex items-start gap-3">
-            <div className="p-2.5 rounded bg-[#FFFBEB] border border-[#FCD34D] text-[#B45309] shrink-0">
+            <div className="p-2.5 rounded bg-[#FFFBEB] dark:bg-amber-950/60 border border-[#FCD34D] dark:border-amber-800 text-[#B45309] dark:text-amber-300 shrink-0">
               <Lock className="w-5 h-5" />
             </div>
             <div className="space-y-1">
-              <div className="text-xs font-mono uppercase tracking-wider text-[#B45309]">
+              <div className="text-xs font-mono uppercase tracking-wider text-[#B45309] dark:text-amber-300">
                 Bloqueio pedagógico de pré-requisito
               </div>
-              <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827]">
+              <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827] dark:text-slate-100">
                 {gatekeeper.remediationTitle}
               </h1>
-              <p className="text-sm text-[#4B5563]">
-                Alvo solicitado: <span className="font-medium text-[#111827]">{gatekeeper.requestedTarget}</span>
+              <p className="text-sm text-[#4B5563] dark:text-slate-400">
+                Alvo solicitado: <span className="font-medium text-[#111827] dark:text-slate-100">{gatekeeper.requestedTarget}</span>
               </p>
             </div>
           </div>
 
-          <div className="p-4 rounded bg-[#FAF9F6] border border-[#E5E7EB] space-y-3 text-sm">
-            <p className="text-[#111827] leading-relaxed">
+          <div className="p-4 rounded bg-[#FAF9F6] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 space-y-3 text-sm">
+            <p className="text-[#111827] dark:text-slate-100 leading-relaxed">
               {gatekeeper.remediationInstruction}
             </p>
             <div className="space-y-1">
-              <div className="text-xs font-semibold text-[#6B7280]">
+              <div className="text-xs font-semibold text-[#6B7280] dark:text-slate-400">
                 Pré-requisitos ausentes ({gatekeeper.missingTopicIds.join(', ')}):
               </div>
-              <ul className="list-disc pl-5 text-xs text-[#374151] space-y-1">
+              <ul className="list-disc pl-5 text-xs text-[#374151] dark:text-slate-300 space-y-1">
                 {gatekeeper.missingConcepts.map((c) => (
                   <li key={c}>{c}</li>
                 ))}
               </ul>
             </div>
-            <div className="text-xs font-mono text-[#1E3A8A]">
+            <div className="text-xs font-mono text-[#1E3A8A] dark:text-sky-400">
               Trecho anterior recomendado: {gatekeeper.remediationSource}
             </div>
           </div>
@@ -543,9 +604,9 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               type="button"
               disabled={bridgeLoading}
               onClick={() => void handleGenerateBridge(Boolean(bridgeMarkdown))}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs sm:text-sm font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-60 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs sm:text-sm font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
-              <Sparkles className="w-4 h-4 text-[#1E3A8A]" />
+              <Sparkles className="w-4 h-4 text-[#1E3A8A] dark:text-sky-400" />
               {bridgeLoading
                 ? 'Gerando bloco curto de base...'
                 : bridgeMarkdown
@@ -556,52 +617,54 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             <button
               type="button"
               onClick={onBackToToday}
-              className="px-3 py-2 text-xs text-[#6B7280] hover:text-[#111827] whitespace-nowrap shrink-0"
+              className="px-3 py-2 text-xs text-[#6B7280] dark:text-slate-400 hover:text-[#111827] dark:hover:text-slate-100 whitespace-nowrap shrink-0"
             >
               Voltar para Hoje
             </button>
           </div>
 
           {bridgeError && (
-            <div className="p-3 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+            <div className="p-3 rounded bg-[#FEF2F2] dark:bg-red-950/60 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
               {bridgeError}
             </div>
           )}
 
           {bridgeMarkdown && (
-            <div className="p-5 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-2">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#1E3A8A]">
-                Bloco curto de nivelamento (reaproveitado nesta sessão)
-              </div>
-              <div className="text-sm text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[68ch]">
-                {bridgeMarkdown}
-              </div>
+            <div className="p-5 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 space-y-2">
+              <MarkdownRenderer
+                content={bridgeMarkdown}
+                titleForPrint="Bloco curto de nivelamento (reaproveitado nesta sessão)"
+              />
             </div>
           )}
 
           {gatekeeper.priorVolumeCode && gatekeeper.priorVolumePage && (
             <div className="space-y-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-slate-400">
                 Visualização do trecho anterior no Drive
               </h2>
               <DrivePageViewer
                 volumeCode={gatekeeper.priorVolumeCode}
                 physicalPage={gatekeeper.priorVolumePage}
                 originPage={gatekeeper.priorOriginPage}
+                topicId={gatekeeper.missingTopicIds[0] ?? null}
                 driveMappings={driveMappings}
                 hasDriveToken={hasDriveToken}
                 onAuthorizeDrive={onAuthorizeDrive}
                 onLocalPdfLoaded={onLocalPdfLoaded}
+                highlights={state.highlights}
+                onSaveHighlight={onSaveHighlight}
+                onDeleteHighlight={onDeleteHighlight}
               />
             </div>
           )}
 
-          <div className="border-t border-[#E5E7EB] pt-5 space-y-3">
-            <h2 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-[#1E3A8A]" />
+          <div className="border-t border-[#E5E7EB] dark:border-slate-800 pt-5 space-y-3">
+            <h2 className="text-sm font-semibold text-[#111827] dark:text-slate-100 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-[#1E3A8A] dark:text-sky-400" />
               Checagem rápida de base para desbloqueio
             </h2>
-            <p className="text-xs text-[#4B5563]">
+            <p className="text-xs text-[#4B5563] dark:text-slate-400">
               {gatekeeper.verificationPrompt}
             </p>
             <textarea
@@ -609,7 +672,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               value={verificationAnswer}
               onChange={(e) => setVerificationAnswer(e.target.value)}
               placeholder="Escreva sua resposta demonstrando compreensão do conceito de base (mín. 20 caracteres)..."
-              className="w-full p-3 rounded border border-[#D1D5DB] bg-white text-sm text-[#111827]"
+              className="w-full p-3 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-[#111827] dark:text-slate-100"
             />
             <button
               type="button"
@@ -630,11 +693,11 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   if (!plan) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-12">
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-8 text-center space-y-4">
-          <h1 className="font-serif text-2xl font-semibold text-[#111827]">
+        <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-8 text-center space-y-4">
+          <h1 className="font-serif text-2xl font-semibold text-[#111827] dark:text-slate-100">
             Nenhuma sessão ativa aberta no momento
           </h1>
-          <p className="text-sm text-[#4B5563] max-w-md mx-auto">
+          <p className="text-sm text-[#4B5563] dark:text-slate-400 max-w-md mx-auto">
             Volte à tela Hoje e digite seu tempo disponível (por exemplo, "Continuar. Tenho 55 minutos") ou escolha um ponto do edital.
           </p>
           <button
@@ -767,11 +830,40 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
   };
 
   const activeVideo = plan.videoCode ? VIDEO_BY_CODE[plan.videoCode] : undefined;
+  const currentTopicHighlights = getHighlightsForTopic(state, plan.topic.id, plan.materialCode);
+  const currentTopicCanonicalCount = countCanonicalQuestionsForTopic(plan.topic.id);
+  const currentTopicSavedRev =
+    rev8020LocalMap[plan.topic.id] ?? findSavedCondensedReview(state, plan.topic.id);
+
+  const handleGenerateSessionSummary = async () => {
+    if (sessionRevLoading) return;
+    setSessionRevLoading(true);
+    setSessionRevError(null);
+    setSessionRevStream('');
+    try {
+      const res = await generateAndSaveCondensedReview({
+        state,
+        topicId: plan.topic.id,
+        stageLabelOverride: 'Resumo 80/20 da Sessão (Grifos Priorizados)',
+        driveMappings,
+        onSaveHandbook,
+        onStreamDelta: (acc) => setSessionRevStream(acc),
+      });
+      setRev8020LocalMap((p) => ({ ...p, [plan.topic.id]: res }));
+      setSessionRevStream('');
+    } catch (err) {
+      setSessionRevError(
+        err instanceof Error ? err.message : 'Erro ao gerar resumo 80/20.',
+      );
+    } finally {
+      setSessionRevLoading(false);
+    }
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
       {restoredNotice && (
-        <div className="px-4 py-2.5 rounded bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534] flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 py-2.5 rounded bg-[#F0FDF4] dark:bg-emerald-950/50 border border-[#BBF7D0] dark:border-emerald-800 text-xs text-[#166534] dark:text-emerald-300 flex flex-wrap items-center justify-between gap-2">
           <span>Sessão e cronômetro em andamento restaurados automaticamente após atualização da página.</span>
           {onCancelSession && (
             <button
@@ -788,21 +880,21 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
         </div>
       )}
 
-      {/* Session Header + Page Clarity + Live Stopwatch */}
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 shadow-sm space-y-4">
+      {/* Session Header + Page Clarity + Live Stopwatch + Shortcuts */}
+      <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <div className="text-xs font-mono text-[#1E3A8A]">
+            <div className="text-xs font-mono text-[#1E3A8A] dark:text-sky-400">
               {frontMeta.label} · {plan.topic.id} · {plan.group?.code} · Orçamento {plan.requestedMinutes} min
               {plan.isPartialResume ? ' · RETOMADA PARCIAL' : ''}
             </div>
-            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827] text-balance">
+            <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-[#111827] dark:text-slate-100 text-balance">
               {plan.topic.title}
             </h1>
-            <div className="text-xs text-[#4B5563]">
+            <div className="text-xs text-[#4B5563] dark:text-slate-400">
               {plan.readingRange ? (
                 <span>
-                  <strong className="text-[#111827]">
+                  <strong className="text-[#111827] dark:text-slate-100">
                     {plan.materialCode} · Leia da p. {plan.readingRange.startOriginPage} até a p. {plan.readingRange.endOriginPage}
                   </strong>{' '}
                   (pp. físicas {plan.readingRange.startPhysicalPage ?? '—'}–{plan.readingRange.endPhysicalPage ?? '—'} do Vol. {plan.volumeCode})
@@ -815,30 +907,54 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0 bg-[#FAF9F6] border border-[#E5E7EB] rounded-lg px-4 py-3 self-start">
-            <Clock className="w-4 h-4 text-[#1E3A8A]" />
-            <div className="font-mono text-2xl font-semibold tabular-nums text-[#111827]">
-              {formatTimer(elapsedSeconds)}
+          <div className="flex flex-wrap items-center gap-2 shrink-0 self-start">
+            <div className="flex items-center gap-3 bg-[#FAF9F6] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 rounded-lg px-4 py-2.5">
+              <Clock className="w-4 h-4 text-[#1E3A8A] dark:text-sky-400" />
+              <div className="font-mono text-2xl font-semibold tabular-nums text-[#111827] dark:text-slate-100">
+                {formatTimer(elapsedSeconds)}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRunning((r) => !r)}
+                title="Atalho: Espaço"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
+              >
+                {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                {running ? 'Pausar' : 'Iniciar'}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setRunning((r) => !r)}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] whitespace-nowrap shrink-0"
-            >
-              {running ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {running ? 'Pausar' : 'Iniciar'}
-            </button>
+
+            {(currentStage === 'leitura' || currentStage === 'questoes') && (
+              <button
+                type="button"
+                onClick={() => setSplitFocus((s) => !s)}
+                title="Alternar tela dividida (Atalho: F)"
+                className={`hidden xl:inline-flex items-center gap-1.5 px-3 py-2.5 rounded-lg border text-xs font-medium whitespace-nowrap transition-colors ${
+                  splitFocus
+                    ? 'bg-[#1E3A8A]/10 dark:bg-sky-950/60 border-[#1E3A8A]/40 dark:border-sky-700 text-[#1E3A8A] dark:text-sky-300'
+                    : 'bg-white dark:bg-slate-900 border-[#E5E7EB] dark:border-slate-700 text-[#374151] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800'
+                }`}
+              >
+                {splitFocus ? <Maximize2 className="w-3.5 h-3.5" /> : <Columns2 className="w-3.5 h-3.5" />}
+                {splitFocus ? 'Expandir PDF (F)' : 'Lado a lado (F)'}
+              </button>
+            )}
           </div>
         </div>
 
-        {plan.readingRange && (
-          <div className="px-4 py-2.5 rounded bg-[#FAF9F6] border border-[#E5E7EB] text-xs text-[#4B5563]">
-            {plan.readingRange.physicalExplanation}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6B7280] dark:text-slate-400">
+          {plan.readingRange ? (
+            <div className="px-3.5 py-2 rounded bg-[#FAF9F6] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 text-xs text-[#4B5563] dark:text-slate-300 flex-1">
+              {plan.readingRange.physicalExplanation}
+            </div>
+          ) : <span />}
+          <span className="hidden lg:inline font-mono">
+            Atalhos: ←/→ página · Espaço cronômetro · F tela dividida
+          </span>
+        </div>
 
         {/* Interactive Step-by-Step Progress Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[#E5E7EB]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-[#E5E7EB] dark:border-slate-800">
           {stages.map((st, idx) => {
             const isActive = currentStage === st.id;
             const isDone = Boolean(completedStages[st.id]);
@@ -854,8 +970,8 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                   isActive
                     ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
                     : isDone
-                      ? 'bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]'
-                      : 'bg-[#FAF9F6] text-[#111827] border-[#E5E7EB] hover:bg-[#F1F5F9]'
+                      ? 'bg-[#F0FDF4] dark:bg-emerald-950/50 text-[#166534] dark:text-emerald-300 border-[#BBF7D0] dark:border-emerald-800'
+                      : 'bg-[#FAF9F6] dark:bg-slate-950 text-[#111827] dark:text-slate-100 border-[#E5E7EB] dark:border-slate-800 hover:bg-[#F1F5F9] dark:hover:bg-slate-800'
                 }`}
               >
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums opacity-90">
@@ -863,7 +979,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                   <span>{isDone ? 'Concluída' : isActive ? 'Atual' : 'A seguir'}</span>
                 </div>
                 <div className="text-sm font-semibold mt-0.5 truncate">{st.label}</div>
-                <div className={`text-xs mt-0.5 truncate ${isActive ? 'text-white/90' : 'text-[#6B7280]'}`}>
+                <div className={`text-xs mt-0.5 truncate ${isActive ? 'text-white/90' : 'text-[#6B7280] dark:text-slate-400'}`}>
                   {st.detail}
                 </div>
               </button>
@@ -874,13 +990,13 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
       {/* STEP 1: REVISÃO DEVIDA */}
       {currentStage === 'revisao' && (
-        <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E7EB] pb-4">
+        <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E5E7EB] dark:border-slate-800 pb-4">
             <div>
-              <div className="text-xs font-mono text-[#1E3A8A]">
+              <div className="text-xs font-mono text-[#1E3A8A] dark:text-sky-400">
                 Etapa 1 · Recordação ativa · {plan.reviewBudgetMinutes} min reservados (~5 min por ponto)
               </div>
-              <h2 className="font-serif text-xl font-semibold text-[#111827] mt-0.5">
+              <h2 className="font-serif text-xl font-semibold text-[#111827] dark:text-slate-100 mt-0.5">
                 O que fazer agora: revisar pontos devidos antes da leitura nova
               </h2>
             </div>
@@ -893,22 +1009,28 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               const savedNote = recordedReviewStatus[item.topicId];
               const savedRev8020 =
                 rev8020LocalMap[item.topicId] ?? findSavedCondensedReview(state, item.topicId);
+              const streamingText = rev8020StreamMap[item.topicId] ?? '';
               const isRevLoading = Boolean(rev8020LoadingMap[item.topicId]);
               const revError = rev8020ErrorMap[item.topicId];
+              const itemHighlightsCount = getHighlightsForTopic(state, item.topicId).length;
 
               const handleRunRev8020 = async () => {
                 if (isRevLoading) return;
                 setRev8020LoadingMap((p) => ({ ...p, [item.topicId]: true }));
                 setRev8020ErrorMap((p) => ({ ...p, [item.topicId]: '' }));
+                setRev8020StreamMap((p) => ({ ...p, [item.topicId]: '' }));
+                setRevealedReviewIds((p) => ({ ...p, [item.topicId]: true }));
                 try {
                   const res = await generateAndSaveCondensedReview({
                     state,
                     item,
                     driveMappings,
                     onSaveHandbook,
+                    onStreamDelta: (acc) =>
+                      setRev8020StreamMap((p) => ({ ...p, [item.topicId]: acc })),
                   });
                   setRev8020LocalMap((p) => ({ ...p, [item.topicId]: res }));
-                  setRevealedReviewIds((p) => ({ ...p, [item.topicId]: true }));
+                  setRev8020StreamMap((p) => ({ ...p, [item.topicId]: '' }));
                 } catch (err) {
                   setRev8020ErrorMap((p) => ({
                     ...p,
@@ -923,13 +1045,19 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               };
 
               return (
-                <div key={item.topicId} className="p-4 rounded-lg border border-[#E5E7EB] bg-[#FAF9F6] space-y-3">
+                <div key={item.topicId} className="p-4 rounded-lg border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="text-xs font-mono text-[#6B7280]">
-                        {item.topicId} · {getReviewStageLabel(item.stage)} · Vencimento {item.dueDate}
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[#6B7280] dark:text-slate-400">
+                        <span>{item.topicId} · {getReviewStageLabel(item.stage)} · Vencimento {item.dueDate}</span>
+                        {itemHighlightsCount > 0 && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#FEF3C7] dark:bg-amber-900/50 text-[#92400E] dark:text-amber-200 text-[10px]">
+                            <Highlighter className="w-3 h-3" />
+                            {itemHighlightsCount} grifo(s) priorizados
+                          </span>
+                        )}
                       </div>
-                      <div className="text-sm font-semibold text-[#111827] mt-0.5">
+                      <div className="text-sm font-semibold text-[#111827] dark:text-slate-100 mt-0.5">
                         {t?.title ?? item.topicId}
                       </div>
                     </div>
@@ -942,7 +1070,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                             [item.topicId]: !prev[item.topicId],
                           }))
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs text-[#111827] hover:bg-[#F1F5F9] whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                       >
                         <Eye className="w-3.5 h-3.5" />
                         {isRevealed
@@ -956,10 +1084,10 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                         type="button"
                         disabled={isRevLoading}
                         onClick={() => void handleRunRev8020()}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#1E3A8A]/30 bg-white text-xs font-medium text-[#1E3A8A] hover:bg-[#F1F5F9] disabled:opacity-60 whitespace-nowrap shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[#1E3A8A]/30 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1E3A8A] dark:text-sky-400 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap shrink-0"
                       >
                         {savedRev8020 ? (
-                          <RefreshCw className="w-3.5 h-3.5" />
+                          <RefreshCw className={`w-3.5 h-3.5 ${isRevLoading ? 'animate-spin' : ''}`} />
                         ) : (
                           <Sparkles className="w-3.5 h-3.5" />
                         )}
@@ -973,24 +1101,28 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                   </div>
 
                   {revError && (
-                    <div className="p-2.5 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+                    <div className="p-2.5 rounded bg-[#FEF2F2] dark:bg-red-950/60 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
                       {revError}
                     </div>
                   )}
 
                   {isRevealed && (
                     <div className="space-y-2.5">
-                      <div className="p-3 rounded bg-white border border-[#E5E7EB] text-xs text-[#374151]">
+                      <div className="p-3 rounded bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 text-xs text-[#374151] dark:text-slate-300">
                         Referência canônica: {t?.localizacao || 'Consultar caderno de anotações'} · Prática: {t?.pratica || '3 questões'}
                       </div>
-                      {savedRev8020 && (
-                        <div className="p-3.5 rounded bg-white border border-[#E5E7EB] space-y-1.5">
-                          <div className="text-[11px] font-mono text-[#1E3A8A]">
-                            Síntese Mínima 80/20 (salva em {formatDateBr(savedRev8020.createdAt)})
+                      {(streamingText || savedRev8020) && (
+                        <div className="p-4 rounded bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 space-y-2">
+                          <div className="text-[11px] font-mono text-[#1E3A8A] dark:text-sky-400">
+                            {streamingText
+                              ? 'Gerando síntese mínima 80/20 em tempo real...'
+                              : `Síntese Mínima 80/20 (salva em ${formatDateBr(savedRev8020!.createdAt)})`}
                           </div>
-                          <div className="text-xs text-[#111827] leading-relaxed whitespace-pre-wrap max-w-[70ch]">
-                            {savedRev8020.markdownContent}
-                          </div>
+                          <MarkdownRenderer
+                            content={streamingText || savedRev8020!.markdownContent}
+                            titleForPrint={`Síntese 80/20 — ${item.topicId}`}
+                            className="text-xs"
+                          />
                         </div>
                       )}
                     </div>
@@ -1003,11 +1135,11 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                       setReviewNotes((prev) => ({ ...prev, [item.topicId]: e.target.value }))
                     }
                     placeholder="Anote rapidamente a regra principal que lembrou de cabeça..."
-                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] bg-white text-xs text-[#111827]"
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-[#111827] dark:text-slate-100"
                   />
 
                   {savedNote ? (
-                    <div className="text-xs font-medium text-[#15803D]">{savedNote}</div>
+                    <div className="text-xs font-medium text-[#15803D] dark:text-emerald-400">{savedNote}</div>
                   ) : onRecordReview ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -1042,7 +1174,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                             [item.topicId]: `Reforço agendado para ${res.nextDueDate} (${res.stageLabel}).`,
                           }));
                         }}
-                        className="px-3 py-1.5 rounded border border-[#D97706] bg-[#FFFBEB] text-[#B45309] text-xs font-medium hover:bg-[#FEF3C7] whitespace-nowrap shrink-0"
+                        className="px-3 py-1.5 rounded border border-[#D97706] bg-[#FFFBEB] dark:bg-amber-950/60 text-[#B45309] dark:text-amber-300 text-xs font-medium hover:bg-[#FEF3C7] dark:hover:bg-amber-900/50 whitespace-nowrap shrink-0"
                       >
                         Lembrei com dúvida (D+3)
                       </button>
@@ -1060,7 +1192,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                             [item.topicId]: `Erro enviado ao Caderno de Erros · reforço em ${res.nextDueDate}.`,
                           }));
                         }}
-                        className="px-3 py-1.5 rounded border border-[#DC2626] bg-[#FEF2F2] text-[#B91C1C] text-xs font-medium hover:bg-[#FEE2E2] whitespace-nowrap shrink-0"
+                        className="px-3 py-1.5 rounded border border-[#DC2626] bg-[#FEF2F2] dark:bg-red-950/60 text-[#B91C1C] dark:text-red-300 text-xs font-medium hover:bg-[#FEE2E2] dark:hover:bg-red-900/50 whitespace-nowrap shrink-0"
                       >
                         Não lembrei (D+2)
                       </button>
@@ -1071,7 +1203,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             })}
           </div>
 
-          <div className="flex justify-end pt-2 border-t border-[#E5E7EB]">
+          <div className="flex justify-end pt-2 border-t border-[#E5E7EB] dark:border-slate-800">
             <button
               type="button"
               onClick={() =>
@@ -1093,25 +1225,25 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
         </div>
       )}
 
-      {/* STEP 2: LEITURA GUIADA */}
+      {/* STEP 2: LEITURA GUIADA (with Split-Pane Focus Mode on desktop) */}
       {currentStage === 'leitura' && (
         <div className="space-y-5">
-          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 space-y-3">
+          <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-5 space-y-3">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div className="space-y-1">
-                <div className="text-xs font-mono text-[#1E3A8A]">
+                <div className="text-xs font-mono text-[#1E3A8A] dark:text-sky-400">
                   {plan.readingRange
                     ? `Etapa de Leitura · ${plan.readingRange.pagesCount} pág${plan.readingRange.pagesCount > 1 ? 's' : ''} × 5 min = ${plan.readingRange.minutes} min`
                     : `Etapa de Estudo Guiado (${plan.format})`}
                 </div>
-                <h2 className="font-serif text-xl font-semibold text-[#111827]">
+                <h2 className="font-serif text-xl font-semibold text-[#111827] dark:text-slate-100">
                   {plan.readingRange
                     ? `O que fazer agora: leia da p. ${plan.readingRange.startOriginPage} até a p. ${plan.readingRange.endOriginPage} de ${plan.materialCode}`
                     : `Estudar aula ${plan.videoCode ?? plan.topic.id}: ${plan.topic.title}`}
                 </h2>
                 {plan.readingRange && (
-                  <p className="text-xs text-[#4B5563]">
-                    Assunto do trecho: <span className="font-medium text-[#111827]">{plan.readingRange.sectionTitle}</span>
+                  <p className="text-xs text-[#4B5563] dark:text-slate-400">
+                    Assunto do trecho: <span className="font-medium text-[#111827] dark:text-slate-100">{plan.readingRange.sectionTitle}</span>
                     {' · '}
                     Progresso teórico da apostila: até p. {plan.readingRange.endOriginPage} de {plan.readingRange.theoryEndOriginPage}
                   </p>
@@ -1119,20 +1251,20 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               </div>
 
               {plan.readingRange && (
-                <div className="px-3.5 py-2 rounded bg-[#F1F5F9] border border-[#E5E7EB] text-xs font-mono tabular-nums text-[#111827] shrink-0">
+                <div className="px-3.5 py-2 rounded bg-[#F1F5F9] dark:bg-slate-800 border border-[#E5E7EB] dark:border-slate-700 text-xs font-mono tabular-nums text-[#111827] dark:text-slate-100 shrink-0">
                   Vol. {plan.volumeCode} · pp. físicas {plan.readingRange.startPhysicalPage ?? '—'}–{plan.readingRange.endPhysicalPage ?? '—'}
                 </div>
               )}
             </div>
 
             {isPreparatoryReadingOnly && plan.practicePlan?.reasonIfSkipped && (
-              <div className="p-3.5 rounded bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E] leading-relaxed">
+              <div className="p-3.5 rounded bg-[#FFFBEB] dark:bg-amber-950/60 border border-[#FCD34D] dark:border-amber-800 text-xs text-[#92400E] dark:text-amber-200 leading-relaxed">
                 <strong>Bloco de leitura preparatória (sem questões nesta sessão):</strong> {plan.practicePlan.reasonIfSkipped}
               </div>
             )}
 
             {plan.format === 'video' && activeVideo && (
-              <div className="p-3.5 rounded bg-[#FAF9F6] border border-[#E5E7EB] text-xs text-[#111827] flex flex-wrap items-center justify-between gap-2">
+              <div className="p-3.5 rounded bg-[#FAF9F6] dark:bg-slate-950 border border-[#E5E7EB] dark:border-slate-800 text-xs text-[#111827] dark:text-slate-100 flex flex-wrap items-center justify-between gap-2">
                 <span>
                   Vídeo-aula indicada: <strong>{activeVideo.code}</strong> · {activeVideo.title} ({activeVideo.duration})
                 </span>
@@ -1141,7 +1273,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                     href={activeVideo.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-[#1E3A8A] underline font-medium"
+                    className="text-[#1E3A8A] dark:text-sky-400 underline font-medium"
                   >
                     Abrir aula no Gran
                   </a>
@@ -1150,33 +1282,114 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             )}
           </div>
 
-          <DrivePageViewer
-            volumeCode={plan.volumeCode}
-            physicalPage={viewerPhysicalPage}
-            originPage={viewerOriginPage}
-            materialCode={plan.materialCode}
-            targetEndPhysicalPage={plan.readingRange?.endPhysicalPage ?? null}
-            targetEndOriginPage={plan.readingRange?.endOriginPage ?? null}
-            rangeCaption={
-              plan.readingRange
-                ? `Meta de leitura deste bloco: ${plan.materialCode} da p. ${plan.readingRange.startOriginPage} até p. ${plan.readingRange.endOriginPage} (pp. físicas ${plan.readingRange.startPhysicalPage ?? '—'}–${plan.readingRange.endPhysicalPage ?? '—'})`
-                : null
+          <div
+            className={
+              splitFocus
+                ? 'grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start'
+                : 'space-y-5'
             }
-            onPageChange={(phys) => setCurrentScrolledPhysical(phys)}
-            driveMappings={driveMappings}
-            hasDriveToken={hasDriveToken}
-            onAuthorizeDrive={onAuthorizeDrive}
-            onLocalPdfLoaded={onLocalPdfLoaded}
-          />
+          >
+            <DrivePageViewer
+              volumeCode={plan.volumeCode}
+              physicalPage={viewerPhysicalPage}
+              originPage={viewerOriginPage}
+              materialCode={plan.materialCode}
+              topicId={plan.topic.id}
+              targetEndPhysicalPage={plan.readingRange?.endPhysicalPage ?? null}
+              targetEndOriginPage={plan.readingRange?.endOriginPage ?? null}
+              rangeCaption={
+                plan.readingRange
+                  ? `Meta de leitura deste bloco: ${plan.materialCode} da p. ${plan.readingRange.startOriginPage} até p. ${plan.readingRange.endOriginPage} (pp. físicas ${plan.readingRange.startPhysicalPage ?? '—'}–${plan.readingRange.endPhysicalPage ?? '—'})`
+                  : null
+              }
+              onPageChange={(phys) => setCurrentScrolledPhysical(phys)}
+              driveMappings={driveMappings}
+              hasDriveToken={hasDriveToken}
+              onAuthorizeDrive={onAuthorizeDrive}
+              onLocalPdfLoaded={onLocalPdfLoaded}
+              highlights={state.highlights}
+              onSaveHighlight={onSaveHighlight}
+              onDeleteHighlight={onDeleteHighlight}
+              enableKeyboardNav={true}
+            />
+
+            {/* Side Focus Companion: Highlights & Quick 80/20 AI Summary */}
+            <aside className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-4 space-y-4 xl:sticky xl:top-20">
+              <div className="flex items-center justify-between gap-2 border-b border-[#E5E7EB] dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#111827] dark:text-slate-100">
+                  <Highlighter className="w-4 h-4 text-[#D97706] dark:text-amber-400" />
+                  <span>Grifos & Síntese 80/20</span>
+                </div>
+                <span className="text-[11px] font-mono tabular-nums text-[#6B7280] dark:text-slate-400">
+                  {currentTopicHighlights.length} grifo{currentTopicHighlights.length === 1 ? '' : 's'}
+                </span>
+              </div>
+
+              <p className="text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
+                Use o botão <strong>Grifar trecho</strong> no leitor ao lado para marcar regras-chave, exceções e prazos. A IA prioriza seus grifos ao montar o resumo de memorização.
+              </p>
+
+              {currentTopicHighlights.length > 0 && (
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                  {currentTopicHighlights.slice(0, 6).map((h) => (
+                    <div
+                      key={h.id}
+                      className="p-2.5 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-mono text-[#6B7280] dark:text-slate-400">
+                        <span>{h.tag === 'excecao' ? 'Exceção' : h.tag === 'prazo_artigo' ? 'Prazo / Artigo' : 'Regra-chave'}</span>
+                        <span>p. {h.originPage ?? h.physicalPage}</span>
+                      </div>
+                      <p className="text-[#111827] dark:text-slate-200 line-clamp-3">“{h.quote}”</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={sessionRevLoading}
+                onClick={() => void handleGenerateSessionSummary()}
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded bg-[#1E3A8A] text-white text-xs font-medium hover:bg-[#172554] disabled:opacity-60"
+              >
+                {sessionRevLoading ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {sessionRevLoading
+                  ? 'Condensando matéria...'
+                  : currentTopicHighlights.length > 0
+                    ? `Gerar resumo 80/20 (${currentTopicHighlights.length} grifos)`
+                    : 'Gerar resumo 80/20 deste ponto'}
+              </button>
+
+              {sessionRevError && (
+                <div className="p-2.5 rounded bg-[#FEF2F2] dark:bg-red-950/60 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
+                  {sessionRevError}
+                </div>
+              )}
+
+              {(sessionRevStream || currentTopicSavedRev) && (
+                <div className="p-3 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 max-h-80 overflow-y-auto">
+                  <MarkdownRenderer
+                    content={sessionRevStream || currentTopicSavedRev!.markdownContent}
+                    titleForPrint={`Resumo 80/20 — ${plan.topic.id}`}
+                    className="text-xs"
+                  />
+                </div>
+              )}
+            </aside>
+          </div>
 
           {/* Step Advance Action Bar */}
-          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <button
               type="button"
               onClick={handleStopEarlyClick}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
             >
-              <AlertOctagon className="w-4 h-4 text-[#B45309]" />
+              <AlertOctagon className="w-4 h-4 text-[#B45309] dark:text-amber-400" />
               Precisei parar antes (salvar página atual)
             </button>
 
@@ -1207,16 +1420,16 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
       {/* STEP 3: QUESTÕES DE FIXAÇÃO */}
       {currentStage === 'questoes' && plan.practicePlan && (
         <div className="space-y-5">
-          <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 space-y-4">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
-                <div className="text-xs font-mono text-[#1E3A8A]">
+                <div className="text-xs font-mono text-[#1E3A8A] dark:text-sky-400">
                   Etapa de Questões · {plan.practicePlan.questionsCount} questões × 5 min = {plan.practicePlan.minutes} min
                 </div>
-                <h2 className="font-serif text-xl font-semibold text-[#111827] mt-0.5">
+                <h2 className="font-serif text-xl font-semibold text-[#111827] dark:text-slate-100 mt-0.5">
                   O que fazer agora: resolver {plan.practicePlan.questionsCount} questões sem olhar o gabarito
                 </h2>
-                <p className="text-xs text-[#4B5563] mt-1">
+                <p className="text-xs text-[#4B5563] dark:text-slate-400 mt-1">
                   {plan.practicePlan.targetPhysicalPage
                     ? `Na apostila ${plan.materialCode}, a bateria de questões começa na p. ${plan.practicePlan.targetOriginPage} (p. física ${plan.practicePlan.targetPhysicalPage} do Vol. ${plan.volumeCode}).`
                     : `Resolva ${plan.practicePlan.questionsCount} questões de ${plan.group?.code} no banco abaixo antes de abrir o gabarito.`}
@@ -1231,7 +1444,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                       setViewerPhysicalPage(plan.practicePlan!.targetPhysicalPage);
                       setViewerOriginPage(plan.practicePlan!.targetOriginPage);
                     }}
-                    className="px-3 py-2 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+                    className="px-3 py-2 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
                   >
                     Ir para p. {plan.practicePlan.targetOriginPage} das questões
                   </button>
@@ -1247,52 +1460,63 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                         setViewerPhysicalPage(plan.practicePlan.answersPhysicalPage);
                       }
                     }}
-                    className="px-3 py-2 rounded border border-[#D97706] bg-[#FFFBEB] text-xs font-medium text-[#B45309] hover:bg-[#FEF3C7] whitespace-nowrap shrink-0"
+                    className="px-3 py-2 rounded border border-[#D97706] bg-[#FFFBEB] dark:bg-amber-950/60 text-xs font-medium text-[#B45309] dark:text-amber-300 hover:bg-[#FEF3C7] dark:hover:bg-amber-900/50 whitespace-nowrap shrink-0"
                   >
                     {showAnswerKey
                       ? 'Ocultar gabarito'
                       : `Revelar gabarito (p. física ${plan.practicePlan.answersPhysicalPage})`}
                   </button>
                 )}
+
+                {currentTopicCanonicalCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowWeakSpotLab((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-[#1E3A8A]/30 dark:border-sky-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#1E3A8A] dark:text-sky-400 hover:bg-[#F1F5F9] dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {showWeakSpotLab ? 'Ocultar gerador IA' : 'Gerar inéditas (IA)'}
+                  </button>
+                )}
               </div>
             </div>
 
             {showAnswerKey && plan.practicePlan.answersPhysicalPage && (
-              <div className="p-3 rounded bg-[#F0FDF4] border border-[#BBF7D0] text-xs text-[#166534]">
+              <div className="p-3 rounded bg-[#F0FDF4] dark:bg-emerald-950/50 border border-[#BBF7D0] dark:border-emerald-800 text-xs text-[#166534] dark:text-emerald-300">
                 Gabarito aberto no leitor abaixo (Vol. {plan.volumeCode} · p. física {plan.practicePlan.answersPhysicalPage}). Confira questão por questão e registre seus acertos abaixo.
               </div>
             )}
 
             {/* Quick performance capture inside Practice Step */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E5E7EB] text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E5E7EB] dark:border-slate-800 text-xs">
               <label className="block space-y-1">
-                <span className="font-medium text-[#111827]">Questões resolvidas</span>
+                <span className="font-medium text-[#111827] dark:text-slate-100">Questões resolvidas</span>
                 <input
                   type="number"
                   min={0}
                   max={200}
                   value={questionsAttempted}
                   onChange={(e) => setQuestionsAttempted(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
                 />
               </label>
               <label className="block space-y-1">
-                <span className="font-medium text-[#111827]">Acertos</span>
+                <span className="font-medium text-[#111827] dark:text-slate-100">Acertos</span>
                 <input
                   type="number"
                   min={0}
                   max={questionsAttempted}
                   value={questionsCorrect}
                   onChange={(e) => setQuestionsCorrect(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
                 />
               </label>
               <label className="block space-y-1">
-                <span className="font-medium text-[#111827]">Segurança na execução</span>
+                <span className="font-medium text-[#111827] dark:text-slate-100">Segurança na execução</span>
                 <select
                   value={confidence}
                   onChange={(e) => setConfidence(e.target.value as ConfidenceLevel)}
-                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] bg-white text-sm text-[#111827]"
+                  className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-[#111827] dark:text-slate-100"
                 >
                   <option value="seguro">Seguro</option>
                   <option value="inseguro">Inseguro / chute (D+3)</option>
@@ -1303,12 +1527,29 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </div>
           </div>
 
+          {/* Conditional AI Weak-Spot Question Generator when topic has 0 bank questions OR user toggled */}
+          {(currentTopicCanonicalCount === 0 || showWeakSpotLab) && (
+            <WeakSpotQuestionLab
+              state={state}
+              topicId={plan.topic.id}
+              driveMappings={driveMappings}
+              reason={
+                currentTopicCanonicalCount === 0
+                  ? 'Este ponto não possui questões no banco oficial — gere questões inéditas FCC com foco nos seus grifos.'
+                  : 'Reforço sob demanda em questões inéditas estilo FCC/TRT-MG.'
+              }
+              onRecordPracticeBatch={onRecordPracticeBatch}
+              onSaveErrorEntry={onSaveErrorEntry}
+            />
+          )}
+
           {plan.volumeCode && (
             <DrivePageViewer
               volumeCode={plan.volumeCode}
               physicalPage={viewerPhysicalPage}
               originPage={viewerOriginPage}
               materialCode={plan.materialCode}
+              topicId={plan.topic.id}
               rangeCaption={
                 showAnswerKey && plan.practicePlan.answersPhysicalPage
                   ? `Gabarito de ${plan.materialCode} · p. física ${plan.practicePlan.answersPhysicalPage} (Vol. ${plan.volumeCode})`
@@ -1320,30 +1561,34 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
               hasDriveToken={hasDriveToken}
               onAuthorizeDrive={onAuthorizeDrive}
               onLocalPdfLoaded={onLocalPdfLoaded}
+              highlights={state.highlights}
+              onSaveHighlight={onSaveHighlight}
+              onDeleteHighlight={onDeleteHighlight}
+              enableKeyboardNav={true}
             />
           )}
 
           {/* Canonical Question Bank Locators */}
           {plan.recommendedQuestions.length > 0 && (
-            <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 space-y-3">
+            <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 space-y-3">
               <div className="flex items-center justify-between">
-                <h3 className="font-serif text-lg font-semibold text-[#111827]">
+                <h3 className="font-serif text-lg font-semibold text-[#111827] dark:text-slate-100">
                   Questões do banco oficial ({plan.group?.code})
                 </h3>
-                <span className="text-xs text-[#6B7280]">
+                <span className="text-xs text-[#6B7280] dark:text-slate-400">
                   Localizador oculto até tentativa
                 </span>
               </div>
-              <div className="divide-y divide-[#E5E7EB] border border-[#E5E7EB] rounded">
+              <div className="divide-y divide-[#E5E7EB] dark:divide-slate-800 border border-[#E5E7EB] dark:border-slate-800 rounded">
                 {plan.recommendedQuestions.map((q) => {
                   const revealed = Boolean(revealedQuestions[q.id]);
                   return (
                     <div key={q.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                       <div className="space-y-0.5">
-                        <div className="font-mono font-medium text-[#111827]">
+                        <div className="font-mono font-medium text-[#111827] dark:text-slate-100">
                           {q.id} · {q.bankLabel} ({q.year || '—'})
                         </div>
-                        <div className="text-[#4B5563]">
+                        <div className="text-[#4B5563] dark:text-slate-400">
                           {revealed
                             ? `Localização completa: ${q.volumeFile} · pp. ${q.pages} (${q.originScope})`
                             : 'Resolva primeiro no caderno ou na apostila antes de abrir o localizador comentado.'}
@@ -1357,7 +1602,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                             [q.id]: !prev[q.id],
                           }))
                         }
-                        className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0 self-start sm:self-auto"
+                        className="px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
                       >
                         {revealed ? 'Ocultar localizador' : 'Abrir localizador no banco'}
                       </button>
@@ -1368,11 +1613,11 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </div>
           )}
 
-          <div className="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => advanceToStage('leitura')}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Voltar para Leitura
@@ -1392,13 +1637,13 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
       {/* STEP 4: FECHAMENTO REAL DA SESSÃO */}
       {currentStage === 'fechamento' && (
-        <div className="max-w-3xl mx-auto bg-white border border-[#E5E7EB] rounded-lg p-6 sm:p-8 space-y-5">
-          <div className="border-b border-[#E5E7EB] pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="max-w-3xl mx-auto bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 sm:p-8 space-y-5">
+          <div className="border-b border-[#E5E7EB] dark:border-slate-800 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="font-serif text-2xl font-semibold text-[#111827]">
+              <h2 className="font-serif text-2xl font-semibold text-[#111827] dark:text-slate-100">
                 {closeAsEarlyStop ? 'Salvar parada parcial' : 'Fechamento real da sessão'}
               </h2>
-              <p className="text-xs text-[#6B7280] mt-1">
+              <p className="text-xs text-[#6B7280] dark:text-slate-400 mt-1">
                 Confirme a última página concluída para que a próxima sessão comece exatamente da página seguinte.
               </p>
             </div>
@@ -1408,7 +1653,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                 setCloseAsEarlyStop(false);
                 advanceToStage(hasPracticeStage ? 'questoes' : 'leitura');
               }}
-              className="inline-flex items-center gap-1.5 text-xs text-[#1E3A8A] hover:underline whitespace-nowrap shrink-0 self-start"
+              className="inline-flex items-center gap-1.5 text-xs text-[#1E3A8A] dark:text-sky-400 hover:underline whitespace-nowrap shrink-0 self-start"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Voltar etapa
@@ -1416,13 +1661,13 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           </div>
 
           {closeAsEarlyStop && (
-            <div className="p-3.5 rounded bg-[#FFFBEB] border border-[#FCD34D] text-xs text-[#92400E]">
+            <div className="p-3.5 rounded bg-[#FFFBEB] dark:bg-amber-950/60 border border-[#FCD34D] dark:border-amber-800 text-xs text-[#92400E] dark:text-amber-200">
               Parada parcial selecionada: informe até qual página você concluiu. Na próxima sessão, o sistema retomará diretamente deste ponto sem avançar o tópico.
             </div>
           )}
 
           {!closeAsEarlyStop && isPreparatoryReadingOnly && (
-            <div className="p-3.5 rounded bg-[#F1F5F9] border border-[#E5E7EB] text-xs text-[#374151]">
+            <div className="p-3.5 rounded bg-[#F1F5F9] dark:bg-slate-800 border border-[#E5E7EB] dark:border-slate-700 text-xs text-[#374151] dark:text-slate-200">
               Bloco de leitura preparatória concluído: sua próxima sessão nesta matéria retomará exatamente na{' '}
               <strong>p. {nextUnreadOriginPage ?? 'seguinte'}</strong> para finalizar a base teórica antes das questões.
             </div>
@@ -1430,19 +1675,19 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <label className="block space-y-1">
-              <span className="font-medium text-[#111827]">Tempo líquido estudado (minutos)</span>
+              <span className="font-medium text-[#111827] dark:text-slate-100">Tempo líquido estudado (minutos)</span>
               <input
                 type="number"
                 min={1}
                 max={300}
                 value={netMinutesInput}
                 onChange={(e) => setNetMinutesInput(Number(e.target.value) || 0)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
               />
             </label>
 
             <label className="block space-y-1">
-              <span className="font-medium text-[#111827]">
+              <span className="font-medium text-[#111827] dark:text-slate-100">
                 Última página concluída ({plan.materialCode ?? 'apostila'})
               </span>
               <input
@@ -1451,20 +1696,20 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                 value={originPageInput}
                 onChange={(e) => setOriginPageInput(e.target.value)}
                 placeholder="Ex.: 12"
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
               />
             </label>
 
-            <div className="p-3 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-0.5">
-              <span className="text-[#6B7280] block">Página física correspondente (Vol. {plan.volumeCode ?? '—'})</span>
-              <span className="font-mono tabular-nums text-sm font-semibold text-[#111827]">
+            <div className="p-3 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 space-y-0.5">
+              <span className="text-[#6B7280] dark:text-slate-400 block">Página física correspondente (Vol. {plan.volumeCode ?? '—'})</span>
+              <span className="font-mono tabular-nums text-sm font-semibold text-[#111827] dark:text-slate-100">
                 {computedPhysicalPage ?? '—'}
               </span>
             </div>
 
-            <div className="p-3 rounded border border-[#E5E7EB] bg-[#FAF9F6] space-y-0.5">
-              <span className="text-[#6B7280] block">Próxima página não lida</span>
-              <span className="font-mono tabular-nums text-sm font-semibold text-[#1E3A8A]">
+            <div className="p-3 rounded border border-[#E5E7EB] dark:border-slate-800 bg-[#FAF9F6] dark:bg-slate-950 space-y-0.5">
+              <span className="text-[#6B7280] dark:text-slate-400 block">Próxima página não lida</span>
+              <span className="font-mono tabular-nums text-sm font-semibold text-[#1E3A8A] dark:text-sky-400">
                 {nextUnreadOriginPage
                   ? `p. ${nextUnreadOriginPage}${nextUnreadPhysicalPage ? ` (física ${nextUnreadPhysicalPage})` : ''}`
                   : 'Próximo tópico'}
@@ -1474,36 +1719,36 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             {!closeAsEarlyStop && !isPreparatoryReadingOnly && (
               <>
                 <label className="block space-y-1">
-                  <span className="font-medium text-[#111827]">Questões resolvidas</span>
+                  <span className="font-medium text-[#111827] dark:text-slate-100">Questões resolvidas</span>
                   <input
                     type="number"
                     min={0}
                     max={200}
                     value={questionsAttempted}
                     onChange={(e) => setQuestionsAttempted(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
                   />
                 </label>
                 <label className="block space-y-1">
-                  <span className="font-medium text-[#111827]">Acertos</span>
+                  <span className="font-medium text-[#111827] dark:text-slate-100">Acertos</span>
                   <input
                     type="number"
                     min={0}
                     max={questionsAttempted}
                     value={questionsCorrect}
                     onChange={(e) => setQuestionsCorrect(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] font-mono tabular-nums text-sm text-[#111827]"
+                    className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums text-sm text-[#111827] dark:text-slate-100"
                   />
                 </label>
               </>
             )}
 
             <label className="block space-y-1 sm:col-span-2">
-              <span className="font-medium text-[#111827]">Segurança na execução</span>
+              <span className="font-medium text-[#111827] dark:text-slate-100">Segurança na execução</span>
               <select
                 value={confidence}
                 onChange={(e) => setConfidence(e.target.value as ConfidenceLevel)}
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] bg-white text-sm text-[#111827]"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-[#111827] dark:text-slate-100"
               >
                 <option value="seguro">Seguro (agenda Mesma Noite / próxima etapa)</option>
                 <option value="inseguro">Inseguro / chute (reforço em D+3)</option>
@@ -1513,13 +1758,13 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             </label>
 
             <label className="block space-y-1 sm:col-span-2">
-              <span className="font-medium text-[#111827]">Marcador de retomada / observação</span>
+              <span className="font-medium text-[#111827] dark:text-slate-100">Marcador de retomada / observação</span>
               <input
                 type="text"
                 value={resumeNote}
                 onChange={(e) => setResumeNote(e.target.value)}
                 placeholder="Ex.: Concluí 1.1 Introdução até p. 12; continuar de 1.2 Fontes"
-                className="w-full px-3 py-2 rounded border border-[#D1D5DB] text-sm text-[#111827]"
+                className="w-full px-3 py-2 rounded border border-[#D1D5DB] dark:border-slate-700 bg-white dark:bg-slate-950 text-sm text-[#111827] dark:text-slate-100"
               />
             </label>
           </div>
@@ -1552,9 +1797,9 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
                   type="button"
                   disabled={submitting}
                   onClick={() => handleAction(true)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0] disabled:opacity-50 whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
-                  <AlertOctagon className="w-3.5 h-3.5 text-[#B45309]" />
+                  <AlertOctagon className="w-3.5 h-3.5 text-[#B45309] dark:text-amber-400" />
                   Salvar como parada parcial
                 </button>
               </>
@@ -1565,8 +1810,8 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
             <div
               className={`p-4 rounded border text-xs leading-relaxed space-y-3 ${
                 closeStatus.wasDuplicate
-                  ? 'bg-[#FFFBEB] border-[#FCD34D] text-[#92400E]'
-                  : 'bg-[#F0FDF4] border-[#BBF7D0] text-[#166534]'
+                  ? 'bg-[#FFFBEB] dark:bg-amber-950/60 border-[#FCD34D] dark:border-amber-800 text-[#92400E] dark:text-amber-200'
+                  : 'bg-[#F0FDF4] dark:bg-emerald-950/50 border-[#BBF7D0] dark:border-emerald-800 text-[#166534] dark:text-emerald-300'
               }`}
             >
               <div>
@@ -1588,7 +1833,7 @@ export const GuidedSessionView: React.FC<GuidedSessionViewProps> = ({
           )}
 
           {state.mode === 'demo' && (
-            <p className="text-[11px] text-[#6B7280]">
+            <p className="text-[11px] text-[#6B7280] dark:text-slate-400">
               Em Modo Demo, as gravações simulam a transação completa sem alterar sua conta Google real.
             </p>
           )}

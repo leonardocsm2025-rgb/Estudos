@@ -12,6 +12,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -43,6 +44,7 @@ import type {
   FrontCursor,
   FrontId,
   GeneratedHandbook,
+  PdfHighlight,
   ReviewScheduleItem,
   StudyFormat,
   TopicProgress,
@@ -388,6 +390,7 @@ export async function loadUserStudyState(user: User): Promise<InitialStudyLoadRe
           query(
             collection(db, 'users', uid, 'diaryEvents'),
             orderBy('createdAt', 'desc'),
+            orderBy(documentId(), 'desc'),
             limit(DIARY_INITIAL_LIMIT + 1),
           ),
         ),
@@ -437,7 +440,9 @@ export async function loadUserStudyState(user: User): Promise<InitialStudyLoadRe
       errorNotebook.push({ ...data, createdAt: timestampToIso(data.createdAt) });
     });
 
-    const loadedSessionsCount = diaryEvents.filter((e) => e.type === 'sessao').length;
+    const loadedSessionsCount = diaryEvents.filter(
+      (e) => e.type === 'sessao' || e.type === 'simulado',
+    ).length;
     const loadedNetMinutes = diaryEvents.reduce(
       (acc, e) => acc + (e.netMinutes ?? 0),
       0,
@@ -493,6 +498,7 @@ export async function loadMoreDiaryEventsPage(
       query(
         collection(db, 'users', uid, 'diaryEvents'),
         orderBy('createdAt', 'desc'),
+        orderBy(documentId(), 'desc'),
         startAfter(afterDoc),
         limit(pageSize + 1),
       ),
@@ -705,9 +711,10 @@ export async function saveDiaryEventTransaction(
         updatedAt: serverTimestamp(),
       });
 
-      // Only write frontCursor when the event actually mutated cursor state ('sessao')
+      // Only write frontCursor when a guided session actually mutated sequential cursor state
       if (
         event.type === 'sessao' &&
+        event.origin !== 'usuario' &&
         event.frontId &&
         nextState.frontCursors[event.frontId]
       ) {
@@ -852,3 +859,61 @@ export async function saveHandbookDoc(user: User, handbook: GeneratedHandbook): 
     handleFirestoreError(err, OperationType.CREATE, `users/${uid}/handbooks/${handbook.id}`);
   }
 }
+
+export async function loadHighlightsCollection(user: User): Promise<PdfHighlight[]> {
+  const uid = user.uid;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'users', uid, 'highlights'),
+        orderBy('createdAt', 'desc'),
+        limit(300),
+      ),
+    );
+    const list: PdfHighlight[] = [];
+    snap.forEach((d) => {
+      const data = d.data() as PdfHighlight & { createdAt?: unknown };
+      list.push({
+        ...data,
+        materialCode: data.materialCode ?? null,
+        originPage: data.originPage ?? null,
+        note: data.note ?? '',
+        createdAt: timestampToIso(data.createdAt),
+      });
+    });
+    return list;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, `users/${uid}/highlights`);
+  }
+}
+
+export async function saveHighlightDoc(user: User, highlight: PdfHighlight): Promise<void> {
+  const uid = user.uid;
+  try {
+    await setDoc(doc(db, 'users', uid, 'highlights', highlight.id), {
+      ownerId: uid,
+      id: highlight.id,
+      topicId: highlight.topicId,
+      materialCode: highlight.materialCode ? highlight.materialCode.slice(0, 32) : null,
+      volumeCode: highlight.volumeCode.slice(0, 16),
+      originPage: highlight.originPage ?? null,
+      physicalPage: Math.max(1, Math.min(5000, Math.floor(highlight.physicalPage))),
+      quote: highlight.quote.slice(0, 1500),
+      note: (highlight.note ?? '').slice(0, 500),
+      tag: highlight.tag,
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `users/${uid}/highlights/${highlight.id}`);
+  }
+}
+
+export async function deleteHighlightDoc(user: User, highlightId: string): Promise<void> {
+  const uid = user.uid;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'highlights', highlightId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `users/${uid}/highlights/${highlightId}`);
+  }
+}
+

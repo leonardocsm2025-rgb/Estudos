@@ -74,9 +74,9 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
-      <div className="bg-white border border-[#E5E7EB] rounded-lg p-6 sm:p-10 shadow-sm space-y-8">
-        <div className="space-y-3 border-b border-[#E5E7EB] pb-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280]">
+      <div className="bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-slate-800 rounded-lg p-6 sm:p-10 shadow-sm space-y-8">
+        <div className="space-y-3 border-b border-[#E5E7EB] dark:border-slate-800 pb-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B7280] dark:text-slate-400">
             <span>
               TRT da 3ª Região · Técnico Judiciário – Área Administrativa (Cargo 101)
             </span>
@@ -84,10 +84,10 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
               {mode === 'demo' ? 'AMBIENTE DEMO ISOLADO' : 'INÍCIO DO ZERO (0/452 PONTOS)'}
             </span>
           </div>
-          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#111827] tracking-tight">
+          <h1 className="font-serif text-3xl sm:text-4xl font-semibold text-[#111827] dark:text-slate-100 tracking-tight">
             Configure seu ciclo de estudos
           </h1>
-          <p className="text-sm sm:text-base text-[#4B5563] max-w-[68ch] leading-relaxed">
+          <p className="text-sm sm:text-base text-[#4B5563] dark:text-slate-400 max-w-[68ch] leading-relaxed">
             Você começa do zero em todas as disciplinas, com pré-requisitos ativos e revisões espaçadas automáticas.
             Escolha de 1 a 8 frentes ativas para iniciar. Você poderá ativar, pausar ou alternar qualquer frente a qualquer momento sem perder o ponto onde parou.
           </p>
@@ -97,10 +97,10 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
           {/* Quick Presets */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-[#111827]">
+              <h2 className="text-sm font-semibold text-[#111827] dark:text-slate-100">
                 1. Escolha de 1 a 8 frentes ({selectedFronts.length} selecionada{selectedFronts.length > 1 ? 's' : ''})
               </h2>
-              <p className="text-xs text-[#6B7280]">
+              <p className="text-xs text-[#6B7280] dark:text-slate-400">
                 Matemática e Raciocínio Lógico não integram o Edital 01/2022 + retificação e permanecem fora.
               </p>
             </div>
@@ -108,14 +108,14 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
               <button
                 type="button"
                 onClick={applyDefaultFive}
-                className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-[#F1F5F9] text-xs font-medium text-[#111827] hover:bg-[#E2E8F0]"
+                className="px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-[#F1F5F9] dark:bg-slate-800 text-xs font-medium text-[#111827] dark:text-slate-100 hover:bg-[#E2E8F0] dark:hover:bg-slate-700"
               >
                 Padrão recomendado (5 frentes · 10h)
               </button>
               <button
                 type="button"
                 onClick={applyAllEight}
-                className="px-3 py-1.5 rounded border border-[#E5E7EB] bg-white text-xs font-medium text-[#4B5563] hover:bg-[#F1F5F9]"
+                className="px-3 py-1.5 rounded border border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-[#4B5563] dark:text-slate-300 hover:bg-[#F1F5F9] dark:hover:bg-slate-800"
               >
                 Selecionar todas (8)
               </button>
@@ -133,8 +133,8 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   key={fid}
                   className={`rounded-lg border p-4 transition-colors ${
                     isSelected
-                      ? 'border-[#1E3A8A] bg-[#F8FAFC]'
-                      : 'border-[#E5E7EB] bg-white opacity-80'
+                      ? 'border-[#1E3A8A] dark:border-sky-500 bg-[#F8FAFC] dark:bg-sky-950/30'
+                      : 'border-[#E5E7EB] dark:border-slate-800 bg-white dark:bg-slate-950 opacity-80'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-3">
@@ -147,16 +147,16 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                         className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
                           isSelected
                             ? 'bg-[#1E3A8A] border-[#1E3A8A] text-white'
-                            : 'border-[#9CA3AF] bg-white'
+                            : 'border-[#9CA3AF] dark:border-slate-600 bg-white dark:bg-slate-900'
                         }`}
                       >
                         {isSelected && <Check className="w-3.5 h-3.5" />}
                       </span>
                       <div>
-                        <div className="text-sm font-semibold text-[#111827]">
+                        <div className="text-sm font-semibold text-[#111827] dark:text-slate-100">
                           {meta.label}
                         </div>
-                        <div className="text-xs text-[#6B7280] font-mono tabular-nums mt-0.5">
+                        <div className="text-xs text-[#6B7280] dark:text-slate-400 font-mono tabular-nums mt-0.5">
                           {meta.editalPointsCount} pontos · Entrada: {meta.entryMaterialCode}
                         </div>
                       </div>
@@ -172,7 +172,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                             [fid]: e.target.value as StudyFormat,
                           }))
                         }
-                        className="text-xs border border-[#E5E7EB] rounded bg-white px-2 py-1 text-[#111827]"
+                        className="text-xs border border-[#E5E7EB] dark:border-slate-700 rounded bg-white dark:bg-slate-900 px-2 py-1 text-[#111827] dark:text-slate-100"
                       >
                         <option value="pdf">PDF</option>
                         <option value="video">Vídeo</option>
@@ -180,7 +180,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                       </select>
                     )}
                   </div>
-                  <p className="mt-2.5 text-xs text-[#4B5563] leading-relaxed">
+                  <p className="mt-2.5 text-xs text-[#4B5563] dark:text-slate-400 leading-relaxed">
                     {meta.entrySourceDetail}
                   </p>
                 </div>
@@ -189,8 +189,8 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
           </div>
 
           {/* Weekly Hours */}
-          <div className="border-t border-[#E5E7EB] pt-6 space-y-3">
-            <h2 className="text-sm font-semibold text-[#111827]">
+          <div className="border-t border-[#E5E7EB] dark:border-slate-800 pt-6 space-y-3">
+            <h2 className="text-sm font-semibold text-[#111827] dark:text-slate-100">
               2. Meta semanal de horas líquidas
             </h2>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -202,13 +202,13 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   className={`px-4 py-2 rounded border text-sm font-mono tabular-nums transition-colors ${
                     weeklyHours === hrs
                       ? 'border-[#1E3A8A] bg-[#1E3A8A] text-white'
-                      : 'border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F1F5F9]'
+                      : 'border-[#E5E7EB] dark:border-slate-700 bg-white dark:bg-slate-950 text-[#111827] dark:text-slate-100 hover:bg-[#F1F5F9] dark:hover:bg-slate-800'
                   }`}
                 >
                   {hrs}h / semana
                 </button>
               ))}
-              <label className="inline-flex items-center gap-2 text-xs text-[#4B5563] ml-2">
+              <label className="inline-flex items-center gap-2 text-xs text-[#4B5563] dark:text-slate-400 ml-2">
                 <span>Personalizada:</span>
                 <input
                   type="number"
@@ -216,7 +216,7 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
                   max={60}
                   value={weeklyHours}
                   onChange={(e) => setWeeklyHours(Number(e.target.value) || 10)}
-                  className="w-20 px-2.5 py-1.5 border border-[#E5E7EB] rounded text-sm font-mono tabular-nums text-[#111827]"
+                  className="w-20 px-2.5 py-1.5 border border-[#E5E7EB] dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-sm font-mono tabular-nums text-[#111827] dark:text-slate-100"
                 />
                 <span>h</span>
               </label>
@@ -224,14 +224,14 @@ export const OnboardingSetup: React.FC<OnboardingSetupProps> = ({
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded bg-[#FEF2F2] border border-[#FECACA] text-xs text-[#B91C1C]">
+            <div className="p-3 rounded bg-[#FEF2F2] dark:bg-red-950/60 border border-[#FECACA] dark:border-red-800 text-xs text-[#B91C1C] dark:text-red-300">
               {errorMsg}
             </div>
           )}
 
-          <div className="border-t border-[#E5E7EB] pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-2 text-xs text-[#4B5563]">
-              <ShieldCheck className="w-4 h-4 text-[#1E3A8A] shrink-0 mt-0.5" />
+          <div className="border-t border-[#E5E7EB] dark:border-slate-800 pt-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-2 text-xs text-[#4B5563] dark:text-slate-400">
+              <ShieldCheck className="w-4 h-4 text-[#1E3A8A] dark:text-sky-400 shrink-0 mt-0.5" />
               <span>
                 Nenhum progresso antigo (como 28/30 em LP) será misturado às suas metas. Tudo inicia limpo e auditável.
               </span>
